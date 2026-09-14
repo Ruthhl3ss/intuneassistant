@@ -1,0 +1,244 @@
+openapi: 3.1.0
+info:
+  title: Intune Assistant (read-only)
+  version: "1.0.0"
+  description: >
+    Read-only Microsoft Intune data access for a Foundry agent, backed by a PowerShell
+    Azure Function App that calls Microsoft Graph directly. Every response is wrapped in
+    the same envelope: { query, apiVersion, count, truncated, items[], warnings[], nextLink }.
+    Authentication: managed identity (Foundry account/project system-assigned identity),
+    audience = the Function App's Application ID URI. See docs/ARCHITECTURE.md.
+servers:
+  - url: https://REPLACE_WITH_FUNCTION_APP_HOSTNAME/api
+    description: Function App (replace host with the deployed functionAppDefaultHostName output)
+paths:
+  /meta/health:
+    get:
+      operationId: getHealth
+      summary: Liveness probe. No tenant data. Use to confirm the tool endpoint is reachable.
+      responses:
+        "200":
+          description: OK
+  /meta/tenant-overview:
+    get:
+      operationId: getTenantOverview
+      summary: >
+        Tenant-wide snapshot: device counts by platform, compliance counts, policy counts,
+        and a preview of the top Settings Catalog conflicts. Good first call for broad
+        questions about the Intune environment.
+      responses:
+        "200":
+          description: OK
+  /devices/managed-devices:
+    get:
+      operationId: listManagedDevices
+      summary: List Intune-managed devices with optional filters.
+      parameters:
+        - name: os
+          in: query
+          schema: { type: string }
+          description: Operating system, e.g. Windows, iOS, Android, macOS.
+        - name: complianceState
+          in: query
+          schema: { type: string, enum: [compliant, noncompliant, inGracePeriod, unknown, error] }
+        - name: ownerType
+          in: query
+          schema: { type: string, enum: [company, personal] }
+        - name: userPrincipalName
+          in: query
+          schema: { type: string }
+        - name: enrolledAfter
+          in: query
+          schema: { type: string, format: date-time }
+        - name: top
+          in: query
+          schema: { type: integer, maximum: 200, default: 50 }
+        - name: includeRaw
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200": { description: OK }
+        "400": { description: Bad request (invalid filter value) }
+  /devices/managed-devices/{deviceId}:
+    get:
+      operationId: getManagedDeviceById
+      summary: Get full hardware/enrolment detail for one managed device.
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: OK }
+        "404": { description: Device not found }
+  /devices/managed-devices/{deviceId}/configuration-states:
+    get:
+      operationId: getDeviceConfigurationStates
+      summary: Per-policy configuration state (applied/error/conflict) for one device, legacy device configuration profiles only.
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: OK }
+  /devices/managed-devices/{deviceId}/compliance-states:
+    get:
+      operationId: getDeviceCompliancePolicyStates
+      summary: Compliance policy state per policy for one device.
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: OK }
+  /policies/configuration-policies:
+    get:
+      operationId: listConfigurationPolicies
+      summary: List Settings Catalog policies, or get one by policyId, optionally with full settings tree expanded.
+      parameters:
+        - name: policyId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: displayName
+          in: query
+          schema: { type: string }
+        - name: expandSettings
+          in: query
+          schema: { type: boolean, default: false }
+          description: Settings trees are large — only set true when the caller actually needs individual setting values.
+        - name: top
+          in: query
+          schema: { type: integer, maximum: 100, default: 50 }
+        - name: includeRaw
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200": { description: OK }
+  /policies/device-configurations:
+    get:
+      operationId: listDeviceConfigurations
+      summary: List legacy device configuration profiles, or get one by policyId.
+      parameters:
+        - name: policyId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: displayName
+          in: query
+          schema: { type: string }
+        - name: top
+          in: query
+          schema: { type: integer, maximum: 100, default: 50 }
+        - name: includeRaw
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200": { description: OK }
+  /policies/{policyType}/{policyId}/assignments:
+    get:
+      operationId: getPolicyAssignments
+      summary: >
+        Get the assignments for any policy, with group object IDs resolved to display
+        names, include/exclude intent, and "All Users"/"All Devices" virtual targets flagged.
+      parameters:
+        - name: policyType
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [configurationPolicies, deviceConfigurations, deviceCompliancePolicies, mobileApps]
+        - name: policyId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: OK }
+        "400": { description: Invalid policyType or policyId }
+  /apps/mobile-apps:
+    get:
+      operationId: listMobileApps
+      summary: List mobile apps managed by Intune.
+      parameters:
+        - name: displayName
+          in: query
+          schema: { type: string }
+        - name: top
+          in: query
+          schema: { type: integer, maximum: 100, default: 50 }
+        - name: includeRaw
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200": { description: OK }
+  /conflicts/policy-conflicts:
+    get:
+      operationId: getPolicyConflicts
+      summary: >
+        Tenant-wide: Settings Catalog policies currently showing device-level conflict or
+        error state, with affected device counts and sample device names. The primary tool
+        for "what's conflicting in my environment" questions.
+      parameters:
+        - name: maxPoliciesScanned
+          in: query
+          schema: { type: integer, maximum: 200, default: 50 }
+        - name: sampleDeviceCount
+          in: query
+          schema: { type: integer, default: 5 }
+        - name: includeRaw
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200": { description: OK }
+  /conflicts/device-conflicts/{deviceId}:
+    get:
+      operationId: getDeviceConflicts
+      summary: All policies in conflict or error state for one device, ordered by severity (error first).
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: OK }
+  /directory/users/resolve:
+    get:
+      operationId: resolveUser
+      summary: Resolve a user by exact UPN or a display name search.
+      parameters:
+        - name: upn
+          in: query
+          schema: { type: string }
+        - name: displayName
+          in: query
+          schema: { type: string }
+      responses:
+        "200": { description: OK }
+        "400": { description: Neither upn nor displayName provided }
+  /directory/groups/resolve:
+    get:
+      operationId: resolveGroup
+      summary: Resolve a group by ID or a display name search, with transitive membership count.
+      parameters:
+        - name: id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: displayName
+          in: query
+          schema: { type: string }
+      responses:
+        "200": { description: OK }
+        "400": { description: Neither id nor displayName provided }
+components:
+  securitySchemes:
+    managedIdentityAuth:
+      type: oauth2
+      description: >
+        Foundry OpenAPI tool managed-identity auth. Configured in the Foundry agent tool
+        definition (not here) with audience = the Function App's Application ID URI
+        (api://<uriName>, see infra/main.bicep output functionAppAudience). Not a standard
+        OpenAPI flow — this entry documents intent for readers; the actual auth binding is
+        done in the Foundry agent/tool configuration, see docs/AGENT.md.
+      flows: {}
+security:
+  - managedIdentityAuth: []

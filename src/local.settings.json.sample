@@ -1,0 +1,13 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "powershell",
+    "FUNCTIONS_WORKER_RUNTIME_VERSION": "7.4",
+    "GRAPH_API_BASE_V1": "https://graph.microsoft.com/v1.0",
+    "GRAPH_API_BASE_BETA": "https://graph.microsoft.com/beta"
+  },
+  "Host": {
+    "LocalHttpPort": 7071
+  }
+}

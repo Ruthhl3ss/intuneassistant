@@ -1,0 +1,7 @@
+src/local.settings.json
+src/bin/
+src/obj/
+.vscode/
+*.zip
+/tmp/
+CLAUDE.MD
