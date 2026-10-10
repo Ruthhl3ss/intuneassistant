@@ -6,15 +6,15 @@
 
 .DESCRIPTION
     The agent definition itself is not an ARM/Bicep resource type today (see
-    docs/ARCHITECTURE.md "Foundry agent + tool: ARM-deployable?") — it is created via the
+    docs/ARCHITECTURE.md "Foundry agent + tool: ARM-deployable?") - it is created via the
     Foundry Agent Service REST API against the project endpoint. This script is the scripted,
     non-portal equivalent, intended to run as a step in .github/workflows/deploy.yml right
     after the Bicep deployment, authenticated with the same OIDC federated credential used
     for the infrastructure deployment (it needs Cognitive Services Contributor / Azure AI
     Developer on the Foundry project to create agents).
 
-    This targets the current Microsoft Foundry **Agents (v1)** API — a "prompt agent"
-    (definition.kind = "prompt") — not the deprecated Assistants-compatible surface
+    This targets the current Microsoft Foundry **Agents (v1)** API - a "prompt agent"
+    (definition.kind = "prompt") - not the deprecated Assistants-compatible surface
     (POST .../assistants). An earlier version of this script targeted /assistants; agents
     created that way show up in the Foundry portal under "Assistants are not yet supported /
     Update your agents" and must be recreated through the /agents API, which is what this
@@ -23,10 +23,10 @@
       https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/aiproject
       https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/openapi
         (OpenAPI tool managed-identity auth: auth.type = "managed_identity", audience
-        nested under auth.security_scheme.audience, not directly on auth — a first attempt
+        nested under auth.security_scheme.audience, not directly on auth - a first attempt
         with audience directly on auth failed with
         "Unknown parameter: 'tools[0].openapi.auth.audience'", which is how this was caught)
-    as of 2026-09. Re-verify before relying on this against a future API version — Foundry's
+    as of 2026-09. Re-verify before relying on this against a future API version - Foundry's
     agent surface has changed more than once since GA.
 
     Behavior: POSTs to {ProjectEndpoint}/agents?api-version=v1 to create the agent (this also
@@ -34,143 +34,207 @@
     at {ProjectEndpoint}/agents/{AgentName}/versions?api-version=v1 instead, so re-running this
     script after an instructions/tool change updates the agent rather than failing.
 
-.PARAMETER ProjectEndpoint
-    Foundry project endpoint, e.g. https://<foundryAccountName>.services.ai.azure.com/api/projects/<projectName>
-    (from infra/main.bicep output foundryAccountEndpoint + foundryProjectName).
+    The Foundry agents API expects the OpenAPI document as a JSON object, and PowerShell 7.4
+    has no native YAML support. This repo intentionally avoids third-party module
+    dependencies, so the script uses the `yq` binary to convert the YAML spec to JSON.
 
-.PARAMETER FunctionAppHostName
-    Default host name of the deployed Function App (from output functionAppDefaultHostName).
+    Progress is written to the verbose stream (use -Verbose). The created agent or agent
+    version is written to the output stream as JSON.
+
+.PARAMETER AgentName
+    Optional. Name of the Foundry agent to create or update. Defaults to 'intune-assistant'.
+
+.PARAMETER ApiVersion
+    Optional. Foundry Agents API version used in the requests. Defaults to 'v1'.
 
 .PARAMETER FunctionAppAudience
     Application ID URI of the Function App's Entra app registration (from output functionAppAudience).
+
+.PARAMETER FunctionAppHostName
+    Default host name of the deployed Function App (from output functionAppDefaultHostName).
 
 .PARAMETER ModelDeploymentName
     Name of the Foundry model deployment to use (from output foundryModelDeploymentName).
 
 .PARAMETER OpenApiSpecPath
-    Path to the OpenAPI spec describing the Function App's tools.
+    Optional. Path to the OpenAPI spec describing the Function App's tools. Defaults to
+    ../openapi/intune-tools.yaml relative to this script.
+
+.PARAMETER ProjectEndpoint
+    Foundry project endpoint, e.g. https://<foundryAccountName>.services.ai.azure.com/api/projects/<projectName>
+    (from infra/main.bicep output foundryAccountEndpoint + foundryProjectName).
+
+.EXAMPLE
+    ./deploy-agent.ps1 -FunctionAppAudience "api://func-intuneassistant" -FunctionAppHostName "func-intuneassistant-prd-abc123.azurewebsites.net" -ModelDeploymentName "gpt-4o" -ProjectEndpoint "https://aif-intuneassistant.services.ai.azure.com/api/projects/intuneassistant"
+
+    Creates (or adds a new version of) the 'intune-assistant' agent using only the mandatory parameters.
+
+.EXAMPLE
+    ./deploy-agent.ps1 -AgentName "intune-assistant-dev" -ApiVersion "v1" -FunctionAppAudience "api://func-intuneassistant" -FunctionAppHostName "func-intuneassistant-dev-abc123.azurewebsites.net" -ModelDeploymentName "gpt-4o" -OpenApiSpecPath "./openapi/intune-tools.yaml" -ProjectEndpoint "https://aif-intuneassistant.services.ai.azure.com/api/projects/intuneassistant" -Verbose
+
+    Creates (or adds a new version of) a custom-named agent with an explicit API version and
+    OpenAPI spec path, with verbose output.
 #>
 
-param(
-    [Parameter(Mandatory)]
-    [string]$ProjectEndpoint,
+#region Parameters
+[CmdletBinding()]
+param (
+    [Parameter(Mandatory = $false, HelpMessage = "Name of the Foundry agent to create or update.")]
+    [ValidateNotNullOrEmpty()]
+    [string]$AgentName = "intune-assistant",
 
-    [Parameter(Mandatory)]
-    [string]$FunctionAppHostName,
+    [Parameter(Mandatory = $false, HelpMessage = "Foundry Agents API version used in the requests.")]
+    [ValidateNotNullOrEmpty()]
+    [string]$ApiVersion = "v1",
 
-    [Parameter(Mandatory)]
+    [Parameter(Mandatory = $true, HelpMessage = "Application ID URI of the Function App's Entra app registration.")]
+    [ValidateNotNullOrEmpty()]
     [string]$FunctionAppAudience,
 
-    [Parameter(Mandatory)]
+    [Parameter(Mandatory = $true, HelpMessage = "Default host name of the deployed Function App.")]
+    [ValidateNotNullOrEmpty()]
+    [string]$FunctionAppHostName,
+
+    [Parameter(Mandatory = $true, HelpMessage = "Name of the Foundry model deployment to use.")]
+    [ValidateNotNullOrEmpty()]
     [string]$ModelDeploymentName,
 
-    [Parameter()]
-    [string]$OpenApiSpecPath = (Join-Path $PSScriptRoot '../openapi/intune-tools.yaml'),
+    [Parameter(Mandatory = $false, HelpMessage = "Path to the OpenAPI spec describing the Function App's tools.")]
+    [ValidateNotNullOrEmpty()]
+    [string]$OpenApiSpecPath = (Join-Path -Path $PSScriptRoot -ChildPath "../openapi/intune-tools.yaml"),
 
-    [Parameter()]
-    [string]$AgentName = 'intune-assistant',
-
-    [Parameter()]
-    [string]$ApiVersion = 'v1'
+    [Parameter(Mandatory = $true, HelpMessage = "Foundry project endpoint, e.g. https://<account>.services.ai.azure.com/api/projects/<project>.")]
+    [ValidateNotNullOrEmpty()]
+    [string]$ProjectEndpoint
 )
+#endregion Parameters
 
-$ErrorActionPreference = 'Stop'
+#region Import Modules
+# No modules required.
+#endregion Import Modules
 
-Write-Host "Acquiring token for Foundry project scope..."
-$token = az account get-access-token --resource 'https://ai.azure.com' --query accessToken -o tsv
-if (-not $token) {
-    throw 'Failed to acquire an access token for https://ai.azure.com. Run `az login` (or ensure the CI OIDC identity is signed in) first.'
+#region Execution
+$description = "Read-only Microsoft Intune assistant: devices, policies, apps, and conflict detection via Microsoft Graph."
+$instructionsPath = Join-Path -Path $PSScriptRoot -ChildPath "../docs/agent-instructions.txt"
+
+Write-Verbose -Message "Acquiring token for Foundry project scope."
+try {
+    $token = az account get-access-token --resource "https://ai.azure.com" --query accessToken --output tsv
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($token)) {
+        throw "No access token returned for https://ai.azure.com. Run ``az login`` (or ensure the CI OIDC identity is signed in) first."
+    }
+    $headers = @{
+        Authorization  = "Bearer $token"
+        "Content-Type" = "application/json"
+    }
 }
-
-$headers = @{
-    Authorization  = "Bearer $token"
-    'Content-Type' = 'application/json'
+catch {
+    throw "Failed to acquire an access token for Foundry project scope: $($_.Exception.Message)"
 }
+Write-Verbose -Message "Done."
 
-Write-Host "Reading OpenAPI spec from $OpenApiSpecPath ..."
-$openApiYaml = Get-Content -Raw -Path $OpenApiSpecPath
-$openApiYaml = $openApiYaml -replace 'REPLACE_WITH_FUNCTION_APP_HOSTNAME', $FunctionAppHostName
-
-# The Foundry agents API expects the OpenAPI document as a JSON object for the tool
-# definition; convert YAML -> JSON with a minimal parser call (ConvertFrom-Yaml is not a
-# built-in cmdlet — PowerShell 7.4 has no native YAML support). This repo intentionally
-# avoids third-party module dependencies (see C1's spirit for the app itself), so document
-# the manual step: use the Bicep/Functions Core Tools environment's Python (pyyaml) or a
-# `yq` binary in CI to do the conversion before invoking this script, or maintain a JSON
-# mirror of openapi/intune-tools.yaml. CI workflow below uses `yq`.
-if (-not (Get-Command yq -ErrorAction SilentlyContinue)) {
-    throw "yq is required to convert the OpenAPI YAML spec to JSON for the Foundry agents API. Install it (see .github/workflows/deploy.yml, or `brew install yq` locally) or provide a pre-converted JSON file."
+Write-Verbose -Message "Reading OpenAPI spec from '$OpenApiSpecPath'."
+try {
+    $openApiYaml = Get-Content -Raw -Path $OpenApiSpecPath -ErrorAction Stop
+    $openApiYaml = $openApiYaml -replace "REPLACE_WITH_FUNCTION_APP_HOSTNAME", $FunctionAppHostName
 }
-$openApiJsonPath = [System.IO.Path]::GetTempFileName()
-Set-Content -Path $openApiJsonPath -Value $openApiYaml
-$openApiJson = (yq -o=json $openApiJsonPath) | ConvertFrom-Json -Depth 50
-Remove-Item $openApiJsonPath -Force
+catch {
+    throw "Failed to read OpenAPI spec '$OpenApiSpecPath': $($_.Exception.Message)"
+}
+Write-Verbose -Message "Done."
 
-$openApiTool = @{
-    type    = 'openapi'
-    openapi = @{
-        name        = 'intune_assistant_api'
-        description = 'Read-only Microsoft Intune data (devices, policies, apps, conflicts) via Microsoft Graph.'
-        spec        = $openApiJson
-        auth        = @{
-            type            = 'managed_identity'
-            security_scheme = @{
-                audience = $FunctionAppAudience
+Write-Verbose -Message "Converting OpenAPI spec from YAML to JSON with yq."
+try {
+    if (-not (Get-Command -Name "yq" -ErrorAction SilentlyContinue)) {
+        throw "yq is required to convert the OpenAPI YAML spec to JSON for the Foundry agents API. Install it (see .github/workflows/deploy.yml, or ``brew install yq`` locally)."
+    }
+    $openApiJsonText = ($openApiYaml | yq --input-format yaml --output-format json ".") -join [System.Environment]::NewLine
+    if ($LASTEXITCODE -ne 0) {
+        throw "yq exited with code $LASTEXITCODE."
+    }
+    $openApiJson = ConvertFrom-Json -InputObject $openApiJsonText -Depth 50 -ErrorAction Stop
+}
+catch {
+    throw "Failed to convert OpenAPI spec to JSON: $($_.Exception.Message)"
+}
+Write-Verbose -Message "Done."
+
+Write-Verbose -Message "Reading agent instructions from '$instructionsPath'."
+try {
+    $instructions = Get-Content -Raw -Path $instructionsPath -ErrorAction Stop
+}
+catch {
+    throw "Failed to read agent instructions '$instructionsPath': $($_.Exception.Message)"
+}
+Write-Verbose -Message "Done."
+
+Write-Verbose -Message "Building agent definition."
+try {
+    $openApiTool = @{
+        type    = "openapi"
+        openapi = @{
+            name        = "intune_assistant_api"
+            description = "Read-only Microsoft Intune data (devices, policies, apps, conflicts) via Microsoft Graph."
+            spec        = $openApiJson
+            auth        = @{
+                type            = "managed_identity"
+                security_scheme = @{
+                    audience = $FunctionAppAudience
+                }
             }
         }
     }
+    $definition = @{
+        kind         = "prompt"
+        model        = $ModelDeploymentName
+        instructions = $instructions
+        tools        = @($openApiTool)
+    }
+    $createAgentBody = @{
+        name        = $AgentName
+        description = $description
+        definition  = $definition
+    } | ConvertTo-Json -Depth 50
+    $createVersionBody = @{
+        description = $description
+        definition  = $definition
+    } | ConvertTo-Json -Depth 50
 }
-
-$instructions = Get-Content -Raw -Path (Join-Path $PSScriptRoot '../docs/agent-instructions.txt')
-$description = 'Read-only Microsoft Intune assistant: devices, policies, apps, and conflict detection via Microsoft Graph.'
-
-$definition = @{
-    kind         = 'prompt'
-    model        = $ModelDeploymentName
-    instructions = $instructions
-    tools        = @($openApiTool)
+catch {
+    throw "Failed to build agent definition: $($_.Exception.Message)"
 }
-
-$createAgentBody = @{
-    name        = $AgentName
-    description = $description
-    definition  = $definition
-} | ConvertTo-Json -Depth 50
+Write-Verbose -Message "Done."
 
 $createAgentUri = "$ProjectEndpoint/agents?api-version=$ApiVersion"
-
-Write-Host "Creating agent '$AgentName' at $createAgentUri ..."
-try {
-    $result = Invoke-RestMethod -Uri $createAgentUri -Method Post -Headers $headers -Body $createAgentBody -ErrorAction Stop
-    Write-Host "Agent created: id=$($result.id) name=$($result.name)"
-    $result | ConvertTo-Json -Depth 10
-    return
-}
-catch {
-    $statusCode = $null
-    if ($_.Exception.Response) {
-        $statusCode = [int]$_.Exception.Response.StatusCode
-    }
-    if ($statusCode -ne 409) {
-        throw "Agent creation failed: $($_.Exception.Message). Response: $($_.ErrorDetails.Message)"
-    }
-    Write-Host "Agent '$AgentName' already exists (409) — creating a new version instead."
-}
-
-$createVersionBody = @{
-    description = $description
-    definition  = $definition
-} | ConvertTo-Json -Depth 50
-
 $createVersionUri = "$ProjectEndpoint/agents/$AgentName/versions?api-version=$ApiVersion"
+$agentExists = $false
 
-Write-Host "Creating new version of agent '$AgentName' at $createVersionUri ..."
+# -SkipHttpErrorCheck lets the 409 (agent already exists) be handled as a result instead of an exception.
+Write-Verbose -Message "Creating agent '$AgentName' at '$createAgentUri'."
 try {
-    $result = Invoke-RestMethod -Uri $createVersionUri -Method Post -Headers $headers -Body $createVersionBody -ErrorAction Stop
+    $result = Invoke-RestMethod -Uri $createAgentUri -Method Post -Headers $headers -Body $createAgentBody -SkipHttpErrorCheck -StatusCodeVariable "createAgentStatusCode" -ErrorAction Stop
+    if ($createAgentStatusCode -eq 409) {
+        $agentExists = $true
+    }
+    elseif ($createAgentStatusCode -lt 200 -or $createAgentStatusCode -ge 300) {
+        throw "HTTP $createAgentStatusCode. Response: $($result | ConvertTo-Json -Depth 10 -Compress)"
+    }
 }
 catch {
-    throw "Agent version creation failed: $($_.Exception.Message). Response: $($_.ErrorDetails.Message)"
+    throw "Failed to create agent '$AgentName': $($_.Exception.Message)"
+}
+Write-Verbose -Message "Done."
+
+if ($agentExists) {
+    Write-Verbose -Message "Agent '$AgentName' already exists (409), creating new version at '$createVersionUri'."
+    try {
+        $result = Invoke-RestMethod -Uri $createVersionUri -Method Post -Headers $headers -Body $createVersionBody -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to create new version of agent '$AgentName': $($_.Exception.Message) Response: $($_.ErrorDetails.Message)"
+    }
+    Write-Verbose -Message "Done."
 }
 
-Write-Host "Agent version created: id=$($result.id) version=$($result.version)"
-$result | ConvertTo-Json -Depth 10
+Write-Output ($result | ConvertTo-Json -Depth 10)
+#endregion Execution
