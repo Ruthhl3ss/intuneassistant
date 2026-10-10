@@ -60,23 +60,23 @@ flowchart TD
 
 1. Fill in `infra/main.bicepparam`: replace `<OWNER_EMAIL>` and review `environmentName`/`location`.
 2. Select the subscription:
-   ```bash
+   ```powershell
    az account set --subscription <SUBSCRIPTION_ID>
    ```
 3. Preview:
-   ```bash
-   az deployment sub what-if \
-     --location westeurope \
-     --template-file infra/main.bicep \
+   ```powershell
+   az deployment sub what-if `
+     --location westeurope `
+     --template-file infra/main.bicep `
      --parameters infra/main.bicepparam
    ```
 4. Deploy:
-   ```bash
-   az deployment sub create \
-     --location westeurope \
-     --template-file infra/main.bicep \
-     --parameters infra/main.bicepparam \
-     --name intuneassistant-$(date +%Y%m%d%H%M%S)
+   ```powershell
+   az deployment sub create `
+     --location westeurope `
+     --template-file infra/main.bicep `
+     --parameters infra/main.bicepparam `
+     --name "intuneassistant-$(Get-Date -Format 'yyyyMMddHHmmss')"
    ```
    This does **not** use deployment stacks (`az stack sub create`) — see
    docs/ARCHITECTURE.md for why. If it fails on the Graph app-role-assignment or
@@ -84,19 +84,25 @@ flowchart TD
    the same command; this is the documented Entra propagation delay and the deployment is
    idempotent.
 5. Deploy the function code:
-   ```bash
+   ```powershell
    cd src
    func azure functionapp publish <functionAppName-from-deployment-output>
    ```
 6. Create the agent (reads the Bicep deployment outputs):
-   ```bash
-   az deployment sub show --name <deployment-name> --query properties.outputs -o json > /tmp/outputs.json
-   pwsh ./scripts/deploy-agent.ps1 \
-     -ProjectEndpoint "<foundryAccountEndpoint>/api/projects/<foundryProjectName>" \
-     -FunctionAppHostName "<functionAppDefaultHostName>" \
-     -FunctionAppAudience "<functionAppAudience>" \
-     -ModelDeploymentName "<foundryModelDeploymentName>"
+   ```powershell
+   az deployment sub show --name <deployment-name> --query properties.outputs --output json
+   ./scripts/deploy-agent.ps1 `
+     -FunctionAppAudience "<functionAppAudience>" `
+     -FunctionAppHostName "<functionAppDefaultHostName>" `
+     -ModelDeploymentName "<foundryModelDeploymentName>" `
+     -ProjectEndpoint "<foundryAccountEndpoint>/api/projects/<foundryProjectName>" `
+     -Verbose
    ```
+   The script writes its progress to the verbose stream (hence `-Verbose`) and outputs the
+   created agent or agent version as JSON. Optional parameters are `-AgentName`
+   (default `intune-assistant`), `-ApiVersion` (default `v1`) and `-OpenApiSpecPath`
+   (default `openapi/intune-tools.yaml`). Re-running it against an existing agent creates a
+   new agent version.
 
 ## Post-deployment validation
 
@@ -123,10 +129,10 @@ flowchart TD
 
 ## Local development
 
-```bash
+```powershell
 cd src
-cp local.settings.json.sample local.settings.json   # fill in placeholders, never commit this file
-az login                                             # Get-GraphToken falls back to `az account get-access-token`
+Copy-Item local.settings.json.sample local.settings.json   # fill in placeholders, never commit this file
+az login                                                   # Get-GraphToken falls back to `az account get-access-token`
 func start
 ```
 
@@ -145,7 +151,7 @@ docs/PERMISSIONS.md to get realistic responses locally.
   `main.bicepparam`/`main.bicep` from git history — Bicep deployments are declarative and
   idempotent, so re-applying an old template converges the environment back.
 - **Full teardown**:
-  ```bash
+  ```powershell
   az group delete --name rg-intuneassistant-<env> --yes --no-wait
   az ad app delete --id <appRegistration appId output>
   ```
