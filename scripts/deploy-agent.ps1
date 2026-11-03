@@ -22,12 +22,13 @@
       https://learn.microsoft.com/en-us/azure/foundry/agents/quickstarts/prompt-agent
       https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/aiproject
       https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/openapi
-        (OpenAPI tool managed-identity auth: auth.type = "managed_identity", audience
-        nested under auth.security_scheme.audience, not directly on auth - a first attempt
-        with audience directly on auth failed with
-        "Unknown parameter: 'tools[0].openapi.auth.audience'", which is how this was caught)
-    as of 2026-09. Re-verify before relying on this against a future API version - Foundry's
-    agent surface has changed more than once since GA.
+    OpenAPI authentication uses a project connection with authType ProjectManagedIdentity.
+    The script creates or updates the intune-assistant-api connection using ARM API
+    2025-06-01, then references its full resource ID in the tool's project_connection auth.
+    The deploying identity needs permission to write project connections in addition to
+    creating agents. The project's managed identity must be allowed through Function App
+    Easy Auth (configured by main.bicep). No Graph permissions are needed by that identity.
+    Select the subscription containing the Foundry account with az account set first.
 
     Behavior: POSTs to {ProjectEndpoint}/agents?api-version=v1 to create the agent (this also
     creates version 1). If the agent already exists (409), falls back to POSTing a new version
@@ -62,7 +63,7 @@
 
 .PARAMETER ProjectEndpoint
     Foundry project endpoint, e.g. https://<foundryAccountName>.services.ai.azure.com/api/projects/<projectName>
-    (from infra/main.bicep output foundryAccountEndpoint + foundryProjectName).
+    Use the project's AI Foundry API endpoint, not the Cognitive Services account endpoint.
 
 .EXAMPLE
     ./deploy-agent.ps1 -FunctionAppAudience "api://func-intuneassistant" -FunctionAppHostName "func-intuneassistant-prd-abc123.azurewebsites.net" -ModelDeploymentName "gpt-4o" -ProjectEndpoint "https://aif-intuneassistant.services.ai.azure.com/api/projects/intuneassistant"
@@ -117,6 +118,13 @@ param (
 $description = "Read-only Microsoft Intune assistant: devices, policies, apps, and conflict detection via Microsoft Graph."
 $instructionsPath = Join-Path -Path $PSScriptRoot -ChildPath "../docs/agent-instructions.txt"
 
+$ProjectEndpoint = $ProjectEndpoint.TrimEnd('/')
+if ($ProjectEndpoint -notmatch '^https://(?<account>[^./]+)\.services\.ai\.azure\.com/api/projects/(?<project>[^/?#]+)$') {
+    throw "ProjectEndpoint must be https://<account>.services.ai.azure.com/api/projects/<project>, not the Cognitive Services account endpoint."
+}
+$accountName = $Matches.account
+$projectName = $Matches.project
+
 Write-Verbose -Message "Acquiring token for Foundry project scope."
 try {
     $token = az account get-access-token --resource "https://ai.azure.com" --query accessToken --output tsv
@@ -168,6 +176,47 @@ catch {
 }
 Write-Verbose -Message "Done."
 
+Write-Verbose -Message "Creating or updating the project managed identity connection."
+try {
+    $accountIdsJson = az resource list --resource-type "Microsoft.CognitiveServices/accounts" --name $accountName --query "[].id" --output json
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to locate Foundry account '$accountName' in the selected subscription."
+    }
+    $accountIds = @(ConvertFrom-Json -InputObject ($accountIdsJson -join "`n") -ErrorAction Stop)
+    if ($accountIds.Count -ne 1) {
+        throw "Expected one Foundry account named '$accountName' in the selected subscription; found $($accountIds.Count). Select the correct subscription with az account set."
+    }
+    $connectionId = "$($accountIds[0])/projects/$projectName/connections/intune-assistant-api"
+    $connectionBody = @{
+        properties = @{
+            category = "OpenAPI"
+            authType = "ProjectManagedIdentity"
+            target   = "https://$FunctionAppHostName"
+            audience = $FunctionAppAudience
+            metadata = @{ type = "openapi" }
+        }
+    } | ConvertTo-Json -Depth 10
+    $connectionBodyPath = [System.IO.Path]::GetTempFileName()
+    try {
+        Set-Content -LiteralPath $connectionBodyPath -Value $connectionBody -Encoding utf8 -ErrorAction Stop
+        az rest --method put `
+            --url "https://management.azure.com${connectionId}?api-version=2025-06-01" `
+            --body "@$connectionBodyPath" `
+            --headers "Content-Type=application/json" `
+            --output none
+        if ($LASTEXITCODE -ne 0) {
+            throw "Azure CLI failed to write project connection '$connectionId' (exit code $LASTEXITCODE). Ensure the deploying identity can write project connections."
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath $connectionBodyPath -ErrorAction Stop
+    }
+}
+catch {
+    throw "Failed to configure project managed identity authentication: $($_.Exception.Message)"
+}
+Write-Verbose -Message "Done."
+
 Write-Verbose -Message "Building agent definition."
 try {
     $openApiTool = @{
@@ -177,9 +226,9 @@ try {
             description = "Read-only Microsoft Intune data (devices, policies, apps, conflicts) via Microsoft Graph."
             spec        = $openApiJson
             auth        = @{
-                type            = "managed_identity"
+                type            = "project_connection"
                 security_scheme = @{
-                    audience = $FunctionAppAudience
+                    project_connection_id = $connectionId
                 }
             }
         }

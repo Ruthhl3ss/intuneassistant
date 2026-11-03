@@ -18,6 +18,27 @@ BeforeAll {
 }
 
 Describe 'ConvertTo-AgentResponse' {
+    It 'formats Settings Catalog policies without profile script-scoped state' {
+        $script:CuratedPropertySets = $null
+        $result = ConvertTo-AgentResponse -Query 'configuration policies' -EntityType 'configurationPolicy' -Items @(
+            [pscustomobject]@{ id = 'policy-1'; name = 'Settings Catalog policy'; settingCount = 3 }
+        )
+
+        $result.count | Should -Be 1
+        $result.items[0].id | Should -Be 'policy-1'
+        $result.items[0].name | Should -Be 'Settings Catalog policy'
+        $result.items[0].settingCount | Should -Be 3
+    }
+
+    It 'serializes an empty collection as an empty array, not a null item' {
+        foreach ($items in @(@(), $null)) {
+            $result = ConvertTo-AgentResponse -Query 'configuration policies' -EntityType 'configurationPolicy' -Items $items
+            $result.count | Should -Be 0
+            $result.items.Count | Should -Be 0
+            ($result | ConvertTo-Json -Compress) | Should -Match '"items":\[\]'
+        }
+    }
+
     It 'curates managedDevice properties and drops nulls' {
         $items = @(
             [pscustomobject]@{
