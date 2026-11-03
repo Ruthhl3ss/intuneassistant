@@ -3,17 +3,6 @@
 # Trims Graph noise (@odata.* properties, null-heavy fields) and applies a curated
 # property allow-list per entity unless -IncludeRaw is set.
 
-$script:CuratedPropertySets = @{
-    managedDevice           = @('id', 'deviceName', 'operatingSystem', 'osVersion', 'complianceState', 'ownerType', 'managementState', 'enrolledDateTime', 'lastSyncDateTime', 'userPrincipalName', 'serialNumber', 'model', 'manufacturer', 'azureADDeviceId')
-    deviceConfiguration     = @('id', 'displayName', 'description', 'lastModifiedDateTime', '@odata.type')
-    configurationPolicy     = @('id', 'name', 'description', 'platforms', 'technologies', 'lastModifiedDateTime', 'settingCount')
-    deviceCompliancePolicy  = @('id', 'displayName', 'description', 'lastModifiedDateTime', '@odata.type')
-    mobileApp                = @('id', 'displayName', 'publisher', 'appAvailability', 'publishingState', '@odata.type')
-    group                    = @('id', 'displayName', 'mailNickname', 'securityEnabled', 'groupTypes')
-    user                     = @('id', 'displayName', 'userPrincipalName', 'accountEnabled')
-    windowsAutopilotDeviceIdentity = @('id', 'serialNumber', 'model', 'manufacturer', 'groupTag', 'enrollmentState', 'deploymentProfileAssignmentStatus')
-}
-
 function ConvertTo-AgentResponse {
     [CmdletBinding()]
     param(
@@ -43,13 +32,25 @@ function ConvertTo-AgentResponse {
         [string]$ApiVersionUsed
     )
 
-    $itemsArray = @($Items)
+    # Profile initialization and function invocations can use different script scopes.
+    $curatedPropertySets = @{
+        managedDevice           = @('id', 'deviceName', 'operatingSystem', 'osVersion', 'complianceState', 'ownerType', 'managementState', 'enrolledDateTime', 'lastSyncDateTime', 'userPrincipalName', 'serialNumber', 'model', 'manufacturer', 'azureADDeviceId')
+        deviceConfiguration     = @('id', 'displayName', 'description', 'lastModifiedDateTime', '@odata.type')
+        configurationPolicy     = @('id', 'name', 'description', 'platforms', 'technologies', 'lastModifiedDateTime', 'settingCount')
+        deviceCompliancePolicy  = @('id', 'displayName', 'description', 'lastModifiedDateTime', '@odata.type')
+        mobileApp                = @('id', 'displayName', 'publisher', 'appAvailability', 'publishingState', '@odata.type')
+        group                    = @('id', 'displayName', 'mailNickname', 'securityEnabled', 'groupTypes')
+        user                     = @('id', 'displayName', 'userPrincipalName', 'accountEnabled')
+        windowsAutopilotDeviceIdentity = @('id', 'serialNumber', 'model', 'manufacturer', 'groupTag', 'enrollmentState', 'deploymentProfileAssignmentStatus')
+    }
 
-    $curated = if ($IncludeRaw -or -not $EntityType -or -not $script:CuratedPropertySets.ContainsKey($EntityType)) {
+    $itemsArray = @($Items | Where-Object { $null -ne $_ })
+
+    $curated = @(if ($IncludeRaw -or -not $EntityType -or -not $curatedPropertySets.ContainsKey($EntityType)) {
         $itemsArray | ForEach-Object { Remove-GraphNoiseProperties -InputObject $_ }
     }
     else {
-        $allowList = $script:CuratedPropertySets[$EntityType]
+        $allowList = $curatedPropertySets[$EntityType]
         $itemsArray | ForEach-Object {
             $source = $_
             $curatedItem = [ordered]@{}
@@ -60,7 +61,7 @@ function ConvertTo-AgentResponse {
             }
             [pscustomobject]$curatedItem
         }
-    }
+    })
 
     $envelope = [ordered]@{
         query          = $Query

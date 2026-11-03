@@ -13,7 +13,7 @@ You (Foundry playground user)
         ▼
 Foundry agent (Microsoft Foundry Agent Service)
   └── OpenAPI tool, auth type = managed identity
-      System-assigned identity on the Foundry account, audience = Application ID URI
+      System-assigned identity on the Foundry project, audience = Application ID URI
       of the Function App's Entra application (Easy Auth registration)
         │  Bearer token, aud = api://func-intuneassistant-<env>-<token>
         ▼
@@ -102,6 +102,14 @@ The Foundry **account**, **project**, and **model deployment** are ARM/Bicep-dep
 (`Microsoft.CognitiveServices/accounts`, `.../accounts/projects`,
 `.../accounts/deployments`) and are included as Bicep modules.
 
+Foundry writes are ordered **account → project → model deployment** in `main.bicep`.
+Project and model deployment operations can lock the same parent account; running them
+in parallel can fail with `RequestConflict: Another operation is in progress`.
+The model deployment explicitly depends on the project module to prevent that race.
+Do not run separate deployments against the same account concurrently. After an
+existing conflicting operation finishes, re-run the same deployment; no resource
+deletion is needed.
+
 The **agent definition** itself (system instructions, the OpenAPI tool attached to it,
 its managed-identity auth configuration) is **not currently a stable ARM resource type** —
 it is created via the Foundry Agents REST API / SDK against the project's endpoint. This
@@ -109,6 +117,14 @@ repo provides `scripts/deploy-agent.ps1`, a scripted (non-portal, non-click-ops)
 calls that REST API using the same deploying identity's token, run as a follow-up step
 in the GitHub Actions workflow after the Bicep deployment completes. This keeps the full
 path CI-driven even though it isn't literally one `az deployment` call.
+
+The script first creates or updates an OpenAPI project connection using ARM API
+`2025-06-01`, with `authType: ProjectManagedIdentity`, the Function App target URL,
+and its Entra audience. The agent tool references that connection's full resource ID
+with `auth.type: project_connection`. Direct account-managed-identity tool auth is
+not supported for new subscriptions. The deploying identity must be allowed to write
+project connections; the project identity itself is already allowed by Easy Auth and
+does not receive Graph permissions.
 
 ## Threat model summary
 

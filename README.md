@@ -104,6 +104,13 @@ flowchart TD
    (default `openapi/intune-tools.yaml`). Re-running it against an existing agent creates a
    new agent version.
 
+   The script also creates or updates the `intune-assistant-api` OpenAPI connection
+   using the **project's managed identity**. Run `az account set` for the subscription
+   containing the Foundry account first. The deploying identity needs permission to
+   write project connections (for example, Foundry Project Manager) in addition to
+   creating agents. The Function App Easy Auth allow-list already includes the project
+   identity; do not grant it Microsoft Graph permissions.
+
 ## Post-deployment validation
 
 1. `curl https://<functionAppDefaultHostName>/api/meta/health` — expect `401` (Easy Auth
@@ -118,8 +125,28 @@ flowchart TD
 
 ## Troubleshooting
 
+If deployment fails with `FlagMustBeSetForRestore`, a soft-deleted Foundry account
+still reserves the name. To permanently discard it rather than restore it, sign in
+with `az login`, then run:
+
+```powershell
+./scripts/purge-foundry-account.ps1 `
+  -SubscriptionId "<SUBSCRIPTION_ID>" `
+  -ResourceGroupName "rg-intuneassistant-test" `
+  -AccountName "aif-intuneassistant-test-3i2jzr" `
+  -Location "westeurope" `
+  -WhatIf
+```
+
+Use the failed account's subscription, original resource group, name, and location.
+Remove `-WhatIf` to purge; the script asks for confirmation. **Purging is irreversible
+and prevents restoration of the account and its data.** Your identity needs permission
+to purge Cognitive Services accounts. After the purge succeeds, retry the Bicep
+deployment. The script does not delete active accounts or the resource group.
+
 | Symptom | Likely cause | Fix |
 |---|---|---|
+| Tool returns `count: 0` with `items: [null]`, and Application Insights logs `CuratedPropertySets.ContainsKey` on a null value | Older response formatter depends on profile script-scoped state that is unavailable during function invocation | Publish the updated Function App code; the formatter now initializes its property sets within each call. No agent or Bicep redeployment is needed |
 | 401 from Graph inside a function | Managed identity not yet granted app roles, or Entra propagation delay | Re-check `graphAppRoleAssignments` module deployed; wait a few minutes and retry |
 | 403 from Graph inside a function | Missing/incorrect Graph application permission for that endpoint | Check docs/PERMISSIONS.md mapping, confirm admin consent was granted (app-only permissions are auto-consented by the Graph Bicep extension's role assignment, but verify in the Entra portal under the Function App's service principal → API permissions) |
 | 401 from Foundry calling the Function App | Easy Auth audience/allow-list mismatch | Confirm `allowedAudience` in `easy-auth.bicep` matches the OpenAPI tool's configured audience exactly (including the `api://` prefix), and that the Foundry account/project object ID is in `allowedPrincipalIds` |

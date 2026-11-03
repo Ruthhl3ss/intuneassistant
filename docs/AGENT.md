@@ -124,13 +124,16 @@ above doubles as a smoke-test script to re-run after any function or prompt chan
 
 Microsoft Foundry agents can be issued their own Entra Agent ID identity for governance
 and auditing purposes. This is not configured in this phase — the agent authenticates to
-its OpenAPI tool via the **Foundry account/project's** system-assigned managed identity
+its OpenAPI tool via the **Foundry project's** system-assigned managed identity
 (see docs/ARCHITECTURE.md), not a per-agent identity. Revisit if/when per-agent audit
 trails become a requirement.
 
 ## Deploying the agent definition
 
 The agent (system instructions + OpenAPI tool + managed-identity auth binding) is created
-by `scripts/deploy-agent.ps1` against the Foundry project endpoint output by
-`infra/main.bicep` (`foundryAccountEndpoint` / `foundryProjectName`). See
-docs/README.md "Deployment" for the full sequence — Bicep first, then this script.
+by `scripts/deploy-agent.ps1` against the project's AI Foundry API endpoint:
+`https://<account>.services.ai.azure.com/api/projects/<project>`. Do not use the
+Cognitive Services account endpoint. The script creates or updates the
+`intune-assistant-api` OpenAPI connection with `authType: ProjectManagedIdentity`
+and references it in the agent tool. See [Deployment](../README.md#deployment)
+for the full sequence: Bicep first, then this script.

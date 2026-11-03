@@ -195,6 +195,8 @@ module foundryModelDeployment 'modules/foundry-model-deployment.bicep' = {
     modelVersion: foundryModelVersion
     capacity: foundryModelCapacity
   }
+  // Foundry child-resource writes can lock the parent account; do not run them in parallel.
+  dependsOn: [foundryProject]
 }
 
 // Restrict the Function App to callers presenting a token for this app's audience AND
