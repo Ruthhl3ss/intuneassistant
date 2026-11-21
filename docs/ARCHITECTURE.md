@@ -13,14 +13,14 @@ You (Foundry playground user)
         ▼
 Foundry agent (Microsoft Foundry Agent Service)
   └── OpenAPI tool, auth type = managed identity
-      System-assigned identity on the Foundry project, audience = Application ID URI
+      System-assigned identity on the Foundry project, audience = client ID
       of the Function App's Entra application (Easy Auth registration)
-        │  Bearer token, aud = api://func-intuneassistant-<env>-<token>
+        │  Bearer token, aud = Function App application client ID
         ▼
 Function App (system-assigned managed identity, Easy Auth / App Service auth enabled)
   └── Easy Auth validates the incoming token: issuer = tenant, audience = Function App's
-      app registration, and restricts to the Foundry identity's Application ID (client)
-      and Object ID (specific identities allow-list)
+      app registration client ID, and restricts to the Foundry identity's Object ID
+      (specific identities allow-list)
         │
         ▼
 PowerShell function code
@@ -120,7 +120,10 @@ path CI-driven even though it isn't literally one `az deployment` call.
 
 The script first creates or updates an OpenAPI project connection using ARM API
 `2025-06-01`, with `authType: ProjectManagedIdentity`, the Function App target URL,
-and its Entra audience. The agent tool references that connection's full resource ID
+and its app registration client ID as the audience. The `functionAppAudience` output
+remains the registered Application ID URI, but the Foundry connection must use
+`functionAppClientId`: the URI caused tool calls to fail in the tested deployment.
+The agent tool references that connection's full resource ID
 with `auth.type: project_connection`. Direct account-managed-identity tool auth is
 not supported for new subscriptions. The deploying identity must be allowed to write
 project connections; the project identity itself is already allowed by Easy Auth and

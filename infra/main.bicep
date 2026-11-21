@@ -220,6 +220,7 @@ output resourceGroupName string = names.resourceGroup
 output functionAppName string = functionApp.outputs.name
 output functionAppDefaultHostName string = functionApp.outputs.defaultHostName
 output functionAppAudience string = appRegistration.outputs.identifierUri
+output functionAppClientId string = appRegistration.outputs.appId
 output foundryAccountName string = foundryAccount.outputs.name
 output foundryAccountEndpoint string = foundryAccount.outputs.endpoint
 output foundryProjectName string = foundryProject.outputs.name

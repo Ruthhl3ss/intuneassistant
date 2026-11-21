@@ -49,7 +49,7 @@
     Optional. Foundry Agents API version used in the requests. Defaults to 'v1'.
 
 .PARAMETER FunctionAppAudience
-    Application ID URI of the Function App's Entra app registration (from output functionAppAudience).
+    Client ID (GUID) of the Function App's Entra app registration (from output functionAppClientId).
 
 .PARAMETER FunctionAppHostName
     Default host name of the deployed Function App (from output functionAppDefaultHostName).
@@ -66,12 +66,12 @@
     Use the project's AI Foundry API endpoint, not the Cognitive Services account endpoint.
 
 .EXAMPLE
-    ./deploy-agent.ps1 -FunctionAppAudience "api://func-intuneassistant" -FunctionAppHostName "func-intuneassistant-prd-abc123.azurewebsites.net" -ModelDeploymentName "gpt-4o" -ProjectEndpoint "https://aif-intuneassistant.services.ai.azure.com/api/projects/intuneassistant"
+    ./deploy-agent.ps1 -FunctionAppAudience "<functionAppClientId>" -FunctionAppHostName "func-intuneassistant-prd-abc123.azurewebsites.net" -ModelDeploymentName "gpt-4o" -ProjectEndpoint "https://aif-intuneassistant.services.ai.azure.com/api/projects/intuneassistant"
 
     Creates (or adds a new version of) the 'intune-assistant' agent using only the mandatory parameters.
 
 .EXAMPLE
-    ./deploy-agent.ps1 -AgentName "intune-assistant-dev" -ApiVersion "v1" -FunctionAppAudience "api://func-intuneassistant" -FunctionAppHostName "func-intuneassistant-dev-abc123.azurewebsites.net" -ModelDeploymentName "gpt-4o" -OpenApiSpecPath "./openapi/intune-tools.yaml" -ProjectEndpoint "https://aif-intuneassistant.services.ai.azure.com/api/projects/intuneassistant" -Verbose
+    ./deploy-agent.ps1 -AgentName "intune-assistant-dev" -ApiVersion "v1" -FunctionAppAudience "<functionAppClientId>" -FunctionAppHostName "func-intuneassistant-dev-abc123.azurewebsites.net" -ModelDeploymentName "gpt-4o" -OpenApiSpecPath "./openapi/intune-tools.yaml" -ProjectEndpoint "https://aif-intuneassistant.services.ai.azure.com/api/projects/intuneassistant" -Verbose
 
     Creates (or adds a new version of) a custom-named agent with an explicit API version and
     OpenAPI spec path, with verbose output.
@@ -88,8 +88,8 @@ param (
     [ValidateNotNullOrEmpty()]
     [string]$ApiVersion = "v1",
 
-    [Parameter(Mandatory = $true, HelpMessage = "Application ID URI of the Function App's Entra app registration.")]
-    [ValidateNotNullOrEmpty()]
+    [Parameter(Mandatory = $true, HelpMessage = "Client ID (GUID) of the Function App's Entra app registration.")]
+    [ValidateScript({ [guid]::TryParse($_, [ref][guid]::Empty) })]
     [string]$FunctionAppAudience,
 
     [Parameter(Mandatory = $true, HelpMessage = "Default host name of the deployed Function App.")]

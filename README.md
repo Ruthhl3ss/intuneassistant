@@ -14,7 +14,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design and decisio
 ```mermaid
 flowchart TD
     U[You — Foundry playground] -->|Entra sign-in| FP[Foundry project]
-    FP -->|OpenAPI tool call, MI auth<br/>aud=api://func-intuneassistant| FA[Function App<br/>Easy Auth + PowerShell 7.4]
+    FP -->|OpenAPI tool call, MI auth<br/>aud=Function App client ID| FA[Function App<br/>Easy Auth + PowerShell 7.4]
     FA -->|MI token via IDENTITY_ENDPOINT| MG[Microsoft Graph]
     MG -->|read-only app roles| ID[Intune / Entra data]
     FA -.->|traces/logs| AI[Application Insights]
@@ -85,14 +85,15 @@ flowchart TD
    idempotent.
 5. Deploy the function code:
    ```powershell
-   cd src
-   func azure functionapp publish <functionAppName-from-deployment-output>
+   Push-Location src
+   try { func azure functionapp publish <functionAppName-from-deployment-output> }
+   finally { Pop-Location }
    ```
 6. Create the agent (reads the Bicep deployment outputs):
    ```powershell
    az deployment sub show --name <deployment-name> --query properties.outputs --output json
    ./scripts/deploy-agent.ps1 `
-     -FunctionAppAudience "<functionAppAudience>" `
+     -FunctionAppAudience "<functionAppClientId>" `
      -FunctionAppHostName "<functionAppDefaultHostName>" `
      -ModelDeploymentName "<foundryModelDeploymentName>" `
      -ProjectEndpoint "<foundryAccountEndpoint>/api/projects/<foundryProjectName>" `
@@ -109,7 +110,8 @@ flowchart TD
    containing the Foundry account first. The deploying identity needs permission to
    write project connections (for example, Foundry Project Manager) in addition to
    creating agents. The Function App Easy Auth allow-list already includes the project
-   identity; do not grant it Microsoft Graph permissions.
+   identity; do not grant it Microsoft Graph permissions. Use the client ID GUID as the
+   connection audience, not the `functionAppAudience` Application ID URI.
 
 ## Post-deployment validation
 
@@ -149,7 +151,7 @@ deployment. The script does not delete active accounts or the resource group.
 | Tool returns `count: 0` with `items: [null]`, and Application Insights logs `CuratedPropertySets.ContainsKey` on a null value | Older response formatter depends on profile script-scoped state that is unavailable during function invocation | Publish the updated Function App code; the formatter now initializes its property sets within each call. No agent or Bicep redeployment is needed |
 | 401 from Graph inside a function | Managed identity not yet granted app roles, or Entra propagation delay | Re-check `graphAppRoleAssignments` module deployed; wait a few minutes and retry |
 | 403 from Graph inside a function | Missing/incorrect Graph application permission for that endpoint | Check docs/PERMISSIONS.md mapping, confirm admin consent was granted (app-only permissions are auto-consented by the Graph Bicep extension's role assignment, but verify in the Entra portal under the Function App's service principal → API permissions) |
-| 401 from Foundry calling the Function App | Easy Auth audience/allow-list mismatch | Confirm `allowedAudience` in `easy-auth.bicep` matches the OpenAPI tool's configured audience exactly (including the `api://` prefix), and that the Foundry account/project object ID is in `allowedPrincipalIds` |
+| Foundry reports `tool_user_error` or a 401 calling the Function App | Incorrect connection audience or Easy Auth allow-list | Set the OpenAPI project connection audience to `functionAppClientId` (the app registration client ID GUID), and confirm the project identity object ID is in `allowedPrincipalIds`. Redeploy the agent to update its connection |
 | Deployment fails on Graph modules with a permissions error | Deploying principal lacks `AppRoleAssignment.ReadWrite.All`/`Application.Read.All` | Grant and admin-consent those Graph application permissions to the deploying service principal |
 | Deployment fails with "service principal not found" on the app-role-assignment module | Entra propagation delay after Function App identity creation | Re-run the same `az deployment sub create` command — idempotent |
 | Graph calls intermittently fail/slow down | Throttling (429) | `Invoke-GraphRequest` already retries with backoff honouring `Retry-After`; check Application Insights for repeated 429s and consider narrowing `top`/`maxPoliciesScanned` on the calling function |

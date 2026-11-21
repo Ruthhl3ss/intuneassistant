@@ -4,7 +4,7 @@ using 'main.bicep'
 // The target subscription is selected via `az account set --subscription <SUBSCRIPTION_ID>`
 // before running `az deployment sub create`; it is not a template parameter.
 
-param environmentName = 'test'
+param environmentName = 'dev'
 param location = 'swedencentral'
 param owner = 'nt@lab.nko-it.nl' //
 param costCenter = 'unassigned'

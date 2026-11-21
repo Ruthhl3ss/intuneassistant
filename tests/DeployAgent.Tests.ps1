@@ -9,7 +9,7 @@ BeforeAll {
 Describe 'Deploying an agent with project managed identity' {
     BeforeEach {
         $script:parameters = @{
-            FunctionAppAudience = 'api://test-function'
+            FunctionAppAudience = 'a72bb946-0000-4000-8000-e3a6a6b6f668'
             FunctionAppHostName = 'test-function.azurewebsites.net'
             ModelDeploymentName = 'gpt-4.1-mini'
             ProjectEndpoint = 'https://test-account.services.ai.azure.com/api/projects/test-project/'
@@ -56,7 +56,7 @@ Describe 'Deploying an agent with project managed identity' {
         $global:deployAgentTestState.connectionBody.properties.authType | Should -Be 'ProjectManagedIdentity'
         $global:deployAgentTestState.connectionBody.properties.category | Should -Be 'OpenAPI'
         $global:deployAgentTestState.connectionBody.properties.target | Should -Be 'https://test-function.azurewebsites.net'
-        $global:deployAgentTestState.connectionBody.properties.audience | Should -Be 'api://test-function'
+        $global:deployAgentTestState.connectionBody.properties.audience | Should -Be $script:parameters.FunctionAppAudience
         $auth = $global:deployAgentTestState.httpBodies[0].definition.tools[0].openapi.auth
         $auth.type | Should -Be 'project_connection'
         $auth.security_scheme.project_connection_id | Should -Be $script:connectionId
@@ -80,6 +80,12 @@ Describe 'Deploying an agent with project managed identity' {
     It 'rejects an account endpoint before calling Azure' {
         $script:parameters.ProjectEndpoint = 'https://test-account.cognitiveservices.azure.com/'
         { & $script:deployScript @script:parameters } | Should -Throw '*ProjectEndpoint must be*'
+        Should -Invoke az -Times 0 -Exactly
+    }
+
+    It 'rejects an Application ID URI as the Foundry connection audience' {
+        $script:parameters.FunctionAppAudience = 'api://test-function'
+        { & $script:deployScript @script:parameters } | Should -Throw
         Should -Invoke az -Times 0 -Exactly
     }
 

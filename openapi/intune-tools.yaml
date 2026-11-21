@@ -7,7 +7,7 @@ info:
     Azure Function App that calls Microsoft Graph directly. Every response is wrapped in
     the same envelope: { query, apiVersion, count, truncated, items[], warnings[], nextLink }.
     Authentication: managed identity (Foundry account/project system-assigned identity),
-    audience = the Function App's Application ID URI. See docs/ARCHITECTURE.md.
+    audience = the Function App's application client ID. See docs/ARCHITECTURE.md.
 servers:
   - url: https://REPLACE_WITH_FUNCTION_APP_HOSTNAME/api
     description: Function App (replace host with the deployed functionAppDefaultHostName output)
@@ -235,8 +235,8 @@ components:
       type: oauth2
       description: >
         Foundry OpenAPI tool managed-identity auth. Configured in the Foundry agent tool
-        definition (not here) with audience = the Function App's Application ID URI
-        (api://<uriName>, see infra/main.bicep output functionAppAudience). Not a standard
+        definition (not here) with audience = the Function App's application client ID
+        (see infra/main.bicep output functionAppClientId). Not a standard
         OpenAPI flow — this entry documents intent for readers; the actual auth binding is
         done in the Foundry agent/tool configuration, see docs/AGENT.md.
       flows: {}

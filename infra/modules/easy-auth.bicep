@@ -7,7 +7,7 @@ param tenantId string
 @description('Client ID (appId) of the Entra app registration that represents this Function App (the Easy Auth "registration").')
 param appRegistrationClientId string
 
-@description('Application ID URI (audience) that callers must present, e.g. api://<uriName>.')
+@description('Additional accepted Application ID URI; the application client ID is also accepted by Easy Auth.')
 param allowedAudience string
 
 @description('''
@@ -39,7 +39,7 @@ resource authSettings 'Microsoft.Web/sites/config@2024-04-01' = {
         enabled: true
         registration: {
           clientId: appRegistrationClientId
-          openIdIssuer: 'https://sts.windows.net/${tenantId}/'
+          openIdIssuer: '${environment().authentication.loginEndpoint}${tenantId}/v2.0'
         }
         validation: {
           defaultAuthorizationPolicy: {
