@@ -1,4 +1,4 @@
-#Requires -Version 7.4
+#Requires -Version 7.6
 <#
 .SYNOPSIS
     Permanently purges one soft-deleted Foundry (Cognitive Services) account.

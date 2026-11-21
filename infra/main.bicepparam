@@ -6,12 +6,12 @@ using 'main.bicep'
 
 param environmentName = 'dev'
 param location = 'swedencentral'
-param owner = 'nt@lab.nko-it.nl' //
+param owner = 'dummy@example.com' //
 param costCenter = 'unassigned'
 
 // 3-6 lowercase letters/digits; appended to globally-unique resource names.
 // Changing it deploys a new set of resources instead of updating the existing ones.
-param resourceSuffix = 'nko01'
+param resourceSuffix = 'nko02'
 
 param graphApplicationPermissions = [
   'DeviceManagementManagedDevices.Read.All'
@@ -27,7 +27,7 @@ param graphApplicationPermissions = [
 param foundryModelDeploymentName = 'gpt-4.1-mini'
 param foundryModelName = 'gpt-4.1-mini'
 param foundryModelVersion = '2025-04-14'
-param foundryModelCapacity = 20
+param foundryModelCapacity = 200
 param foundryProjectName = 'intuneassistant-agent-v2'
 
 param logRetentionInDays = 30

@@ -14,7 +14,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design and decisio
 ```mermaid
 flowchart TD
     U[You — Foundry playground] -->|Entra sign-in| FP[Foundry project]
-    FP -->|OpenAPI tool call, MI auth<br/>aud=Function App client ID| FA[Function App<br/>Easy Auth + PowerShell 7.4]
+    FP -->|OpenAPI tool call, MI auth<br/>aud=Function App client ID| FA[Function App<br/>Easy Auth + PowerShell 7.6]
     FA -->|MI token via IDENTITY_ENDPOINT| MG[Microsoft Graph]
     MG -->|read-only app roles| ID[Intune / Entra data]
     FA -.->|traces/logs| AI[Application Insights]
@@ -48,7 +48,7 @@ flowchart TD
   permissions `AppRoleAssignment.ReadWrite.All` and `Application.Read.All`, admin-consented
   (see docs/PERMISSIONS.md).
 - Azure CLI (`az`) ≥ 2.60, Bicep CLI ≥ 0.30 (`az bicep upgrade`), Azure Functions Core
-  Tools ≥ 4.x, PowerShell 7.4.
+  Tools ≥ 4.x, PowerShell 7.6.
 - `yq` — only needed to run `scripts/deploy-agent.ps1` (it converts the OpenAPI YAML spec
   to JSON for the Foundry agents API): `brew install yq` on macOS, or download the binary
   for your platform from https://github.com/mikefarah/yq/releases/latest and put it on

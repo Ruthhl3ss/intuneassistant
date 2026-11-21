@@ -1,4 +1,4 @@
-#Requires -Version 7.4
+#Requires -Version 7.6
 <#
 .SYNOPSIS
     Creates or updates the Foundry agent (system instructions + OpenAPI tool with managed-identity
@@ -35,7 +35,7 @@
     at {ProjectEndpoint}/agents/{AgentName}/versions?api-version=v1 instead, so re-running this
     script after an instructions/tool change updates the agent rather than failing.
 
-    The Foundry agents API expects the OpenAPI document as a JSON object, and PowerShell 7.4
+    The Foundry agents API expects the OpenAPI document as a JSON object, and PowerShell
     has no native YAML support. This repo intentionally avoids third-party module
     dependencies, so the script uses the `yq` binary to convert the YAML spec to JSON.
 
