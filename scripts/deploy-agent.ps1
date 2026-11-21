@@ -1,8 +1,8 @@
 #Requires -Version 7.6
 <#
 .SYNOPSIS
-    Creates or updates the Foundry agent (system instructions + OpenAPI tool with managed-identity
-    auth) against a deployed Foundry project. Run after `az deployment sub create` for main.bicep.
+    Creates or updates the Foundry agent with its OpenAPI tool and optional file-search knowledge
+    against a deployed Foundry project. Run after `az deployment sub create` for main.bicep.
 
 .DESCRIPTION
     The agent definition itself is not an ARM/Bicep resource type today (see
@@ -35,6 +35,10 @@
     at {ProjectEndpoint}/agents/{AgentName}/versions?api-version=v1 instead, so re-running this
     script after an instructions/tool change updates the agent rather than failing.
 
+    When KnowledgeFilePath is supplied, the file is uploaded to the Foundry project and indexed
+    in a vector store before file search is attached to the agent. A store for the same agent
+    and file SHA-256 is reused on subsequent deployments. File search may incur Azure charges.
+
     The Foundry agents API expects the OpenAPI document as a JSON object, and PowerShell
     has no native YAML support. This repo intentionally avoids third-party module
     dependencies, so the script uses the `yq` binary to convert the YAML spec to JSON.
@@ -53,6 +57,10 @@
 
 .PARAMETER FunctionAppHostName
     Default host name of the deployed Function App (from output functionAppDefaultHostName).
+
+.PARAMETER KnowledgeFilePath
+    Optional. Local file to upload and index for the agent's file-search tool. Pass this on
+    every deployment that should include knowledge; omitting it creates an OpenAPI-only version.
 
 .PARAMETER ModelDeploymentName
     Name of the Foundry model deployment to use (from output foundryModelDeploymentName).
@@ -96,6 +104,10 @@ param (
     [ValidateNotNullOrEmpty()]
     [string]$FunctionAppHostName,
 
+    [Parameter(Mandatory = $false, HelpMessage = "Local file to index as agent knowledge.")]
+    [ValidateNotNullOrEmpty()]
+    [string]$KnowledgeFilePath,
+
     [Parameter(Mandatory = $true, HelpMessage = "Name of the Foundry model deployment to use.")]
     [ValidateNotNullOrEmpty()]
     [string]$ModelDeploymentName,
@@ -124,6 +136,20 @@ if ($ProjectEndpoint -notmatch '^https://(?<account>[^./]+)\.services\.ai\.azure
 }
 $accountName = $Matches.account
 $projectName = $Matches.project
+
+$knowledgeFile = $null
+if ($PSBoundParameters.ContainsKey("KnowledgeFilePath")) {
+    try {
+        $knowledgeFile = Get-Item -LiteralPath $KnowledgeFilePath -ErrorAction Stop
+        if ($knowledgeFile.PSIsContainer) {
+            throw "The knowledge path must be a file."
+        }
+        $knowledgeHash = (Get-FileHash -LiteralPath $knowledgeFile.FullName -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+    }
+    catch {
+        throw "Failed to read knowledge file '$KnowledgeFilePath': $($_.Exception.Message)"
+    }
+}
 
 Write-Verbose -Message "Acquiring token for Foundry project scope."
 try {
@@ -218,6 +244,98 @@ catch {
 }
 Write-Verbose -Message "Done."
 
+if ($null -ne $knowledgeFile) {
+    Write-Verbose -Message "Preparing file-search knowledge from '$($knowledgeFile.FullName)'."
+    try {
+        $vectorStore = $null
+        $storeListUri = "$ProjectEndpoint/openai/v1/vector_stores?limit=100"
+        do {
+            $page = Invoke-RestMethod -Uri $storeListUri -Method Get -Headers $headers -ErrorAction Stop
+            $vectorStore = $page.data | Where-Object {
+                $_.metadata.managed_by -eq "intune-assistant-deploy" -and
+                $_.metadata.agent_name -eq $AgentName -and
+                $_.metadata.source_sha256 -eq $knowledgeHash -and
+                $_.status -ne "expired"
+            } | Select-Object -First 1
+            if ($null -ne $vectorStore -or -not $page.has_more) {
+                break
+            }
+            if ([string]::IsNullOrWhiteSpace($page.last_id)) {
+                throw "Foundry returned a vector-store page without a continuation ID."
+            }
+            $cursor = [System.Uri]::EscapeDataString($page.last_id)
+            $storeListUri = "$ProjectEndpoint/openai/v1/vector_stores?limit=100&after=$cursor"
+        } while ($true)
+
+        if ($null -eq $vectorStore) {
+            Write-Verbose -Message "Uploading knowledge file."
+            $upload = Invoke-RestMethod -Uri "$ProjectEndpoint/openai/v1/files" -Method Post `
+                -Headers @{ Authorization = $headers.Authorization } `
+                -Form @{ purpose = "assistants"; file = $knowledgeFile } -ErrorAction Stop
+            if ([string]::IsNullOrWhiteSpace($upload.id)) {
+                throw "Foundry did not return an ID for the uploaded file."
+            }
+            $fileId = $upload.id
+            $storeBody = @{
+                name = "$AgentName-knowledge"
+                file_ids = @($fileId)
+                metadata = @{
+                    managed_by = "intune-assistant-deploy"
+                    agent_name = $AgentName
+                    source_sha256 = $knowledgeHash
+                    file_id = $fileId
+                }
+            } | ConvertTo-Json -Depth 10
+            try {
+                $vectorStore = Invoke-RestMethod -Uri "$ProjectEndpoint/openai/v1/vector_stores" `
+                    -Method Post -Headers $headers -Body $storeBody -ErrorAction Stop
+            }
+            catch {
+                throw "Failed to create a vector store. Uploaded file '$fileId' remains in Foundry: $($_.Exception.Message) $($_.ErrorDetails.Message)"
+            }
+        }
+        else {
+            $fileId = $vectorStore.metadata.file_id
+            Write-Verbose -Message "Reusing vector store '$($vectorStore.id)' for the unchanged file."
+        }
+
+        if ([string]::IsNullOrWhiteSpace($vectorStore.id) -or [string]::IsNullOrWhiteSpace($fileId)) {
+            throw "The knowledge vector store or its uploaded file is missing an ID."
+        }
+        $storeUri = "$ProjectEndpoint/openai/v1/vector_stores/$($vectorStore.id)"
+        $deadline = [DateTime]::UtcNow.AddMinutes(10)
+        do {
+            $storeStatus = Invoke-RestMethod -Uri $storeUri -Method Get -Headers $headers -ErrorAction Stop
+            if ($storeStatus.file_counts.failed -gt 0 -or $storeStatus.file_counts.cancelled -gt 0) {
+                $fileStatus = Invoke-RestMethod -Uri "$storeUri/files/$fileId" -Method Get -Headers $headers -ErrorAction Stop
+                throw "Indexing file '$fileId' in store '$($vectorStore.id)' ended with '$($fileStatus.status)': $($fileStatus.last_error.message)"
+            }
+            if ($storeStatus.status -eq "completed") {
+                if ($storeStatus.file_counts.total -ne 1 -or $storeStatus.file_counts.completed -ne 1) {
+                    throw "Knowledge store '$($vectorStore.id)' does not contain exactly one successfully indexed file."
+                }
+                $fileStatus = Invoke-RestMethod -Uri "$storeUri/files/$fileId" -Method Get -Headers $headers -ErrorAction Stop
+                if ($fileStatus.status -ne "completed") {
+                    throw "Knowledge file '$fileId' is not ready (status '$($fileStatus.status)')."
+                }
+                break
+            }
+            if ($storeStatus.status -ne "in_progress") {
+                throw "Knowledge store '$($vectorStore.id)' has unexpected status '$($storeStatus.status)'."
+            }
+            if ([DateTime]::UtcNow -ge $deadline) {
+                throw "Indexing store '$($vectorStore.id)' timed out; rerun this script to check it again."
+            }
+            Start-Sleep -Seconds 5
+        } while ($true)
+        $knowledgeVectorStoreId = $vectorStore.id
+    }
+    catch {
+        throw "Failed to configure knowledge file '$KnowledgeFilePath': $($_.Exception.Message) $($_.ErrorDetails.Message)"
+    }
+    Write-Verbose -Message "Knowledge file indexed in vector store '$knowledgeVectorStoreId'."
+}
+
 Write-Verbose -Message "Building agent definition."
 try {
     $openApiTool = @{
@@ -239,6 +357,12 @@ try {
         model        = $ModelDeploymentName
         instructions = $instructions
         tools        = @($openApiTool)
+    }
+    if ($knowledgeVectorStoreId) {
+        $definition.tools += @{
+            type             = "file_search"
+            vector_store_ids = @($knowledgeVectorStoreId)
+        }
     }
     $createAgentBody = @{
         name        = $AgentName

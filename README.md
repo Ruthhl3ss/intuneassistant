@@ -15,6 +15,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design and decisio
 flowchart TD
     U[You — Foundry playground] -->|Entra sign-in| FP[Foundry project]
     FP -->|OpenAPI tool call, MI auth<br/>aud=Function App client ID| FA[Function App<br/>Easy Auth + PowerShell 7.6]
+    FP -->|file search| VS[Foundry vector store<br/>CIS benchmark PDF]
     FA -->|MI token via IDENTITY_ENDPOINT| MG[Microsoft Graph]
     MG -->|read-only app roles| ID[Intune / Entra data]
     FA -.->|traces/logs| AI[Application Insights]
@@ -95,15 +96,27 @@ flowchart TD
    ./scripts/deploy-agent.ps1 `
      -FunctionAppAudience "<functionAppClientId>" `
      -FunctionAppHostName "<functionAppDefaultHostName>" `
+     -KnowledgeFilePath "./docs/CIS_Microsoft_Intune_for_Windows_11_Benchmark_v4.0.0.pdf" `
      -ModelDeploymentName "<foundryModelDeploymentName>" `
      -ProjectEndpoint "<foundryProjectEndpoint>" `
      -Verbose
    ```
    The script writes its progress to the verbose stream (hence `-Verbose`) and outputs the
    created agent or agent version as JSON. Optional parameters are `-AgentName`
-   (default `intune-assistant`), `-ApiVersion` (default `v1`) and `-OpenApiSpecPath`
-   (default `openapi/intune-tools.yaml`). Re-running it against an existing agent creates a
-   new agent version.
+   (default `intune-assistant`), `-ApiVersion` (default `v1`), `-OpenApiSpecPath`
+   (default `openapi/intune-tools.yaml`) and `-KnowledgeFilePath`. Re-running it against an
+   existing agent creates a new agent version.
+
+   For CIS knowledge, supply your own licensed local PDF at the path above (or change the
+   path). The script uploads it to the Foundry project, waits for indexing, and adds a
+   file-search tool. Pass `-KnowledgeFilePath` on every agent deployment that should retain
+   knowledge; omitting it creates an OpenAPI-only version. An unchanged file is reused;
+   a changed file creates a new store. Older stores and uploaded files are not automatically
+   deleted because older agent versions may reference them. Failed stores are retained for
+   troubleshooting; resolve the indexing error and delete the failed store before retrying
+   the unchanged file. Deleting the local PDF does not delete the Foundry copy. Project
+   access controls apply to the uploaded document, and file search/storage can incur
+   [additional Azure charges](https://learn.microsoft.com/azure/foundry/agents/how-to/tools/file-search).
 
    The script also creates or updates the `intune-assistant-api-<projectName>` OpenAPI connection
    using the **project's managed identity**. Run `az account set` for the subscription
@@ -126,7 +139,9 @@ flowchart TD
    endpoint reachable?"* — expect a `getHealth` tool call and a healthy response.
 3. Ask: *"What does our Intune environment look like?"* — expect a `getTenantOverview`
    call with real counts.
-4. Check Application Insights (`appi-intuneassistant-<env>-<token>`) for the resulting
+4. Ask a specific question about the CIS benchmark — expect a file-search call and a
+   citation identifying the uploaded benchmark.
+5. Check Application Insights (`appi-intuneassistant-<env>-<token>`) for the resulting
    traces and confirm `client-request-id` correlation IDs appear in the logs.
 
 ## Troubleshooting

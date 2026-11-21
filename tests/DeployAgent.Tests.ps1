@@ -20,6 +20,14 @@ Describe 'Deploying an agent with project managed identity' {
             connectionExitCode = 0
             accounts = @($script:accountId)
             httpBodies = @()
+            firstStorePage = @{ data = @(); has_more = $false }
+            secondStorePage = @{ data = @(); has_more = $false }
+            storeStatus = @{
+                status = 'completed'
+                file_counts = @{ total = 1; completed = 1; failed = 0; cancelled = 0 }
+            }
+            fileStatus = @{ status = 'completed' }
+            pendingPolls = 0
         }
         $global:createAgentStatusCode = 201
         Mock az {
@@ -38,8 +46,33 @@ Describe 'Deploying an agent with project managed identity' {
             }
         }
         Mock yq { '{"openapi":"3.1.0","paths":{}}' }
+        Mock Start-Sleep { }
         Mock Invoke-RestMethod {
-            param($Uri, $Body)
+            param($Uri, $Body, $Method, $Form)
+            if ($Uri -match '/openai/v1/vector_stores\?') {
+                if ($Uri -match '&after=') {
+                    return $global:deployAgentTestState.secondStorePage
+                }
+                return $global:deployAgentTestState.firstStorePage
+            }
+            if ($Uri -match '/openai/v1/files$') {
+                $global:deployAgentTestState.uploadForm = $Form
+                return @{ id = 'file-knowledge' }
+            }
+            if ($Uri -match '/openai/v1/vector_stores$' -and $Method -eq 'Post') {
+                $global:deployAgentTestState.storeBody = $Body | ConvertFrom-Json
+                return @{ id = 'vs-knowledge' }
+            }
+            if ($Uri -match '/openai/v1/vector_stores/[^/]+/files/[^/]+$') {
+                return $global:deployAgentTestState.fileStatus
+            }
+            if ($Uri -match '/openai/v1/vector_stores/[^/]+$') {
+                if ($global:deployAgentTestState.pendingPolls -gt 0) {
+                    $global:deployAgentTestState.pendingPolls--
+                    return @{ status = 'in_progress'; file_counts = @{ failed = 0; cancelled = 0 } }
+                }
+                return $global:deployAgentTestState.storeStatus
+            }
             $global:deployAgentTestState.httpBodies += ,($Body | ConvertFrom-Json)
             @{ name = 'intune-assistant' }
         }
@@ -61,6 +94,7 @@ Describe 'Deploying an agent with project managed identity' {
         $auth.type | Should -Be 'project_connection'
         $auth.security_scheme.project_connection_id | Should -Be $script:connectionId
         $auth.security_scheme.PSObject.Properties.Name | Should -Not -Contain 'audience'
+        $global:deployAgentTestState.httpBodies[0].definition.tools.Count | Should -Be 1
         Test-Path -LiteralPath $global:deployAgentTestState.bodyFile | Should -BeFalse
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
             $Uri -eq 'https://test-account.services.ai.azure.com/api/projects/test-project/agents?api-version=v1'
@@ -111,5 +145,99 @@ Describe 'Deploying an agent with project managed identity' {
         { & $script:deployScript @script:parameters } | Should -Throw '*Failed to configure project managed identity authentication*'
         Should -Invoke Invoke-RestMethod -Times 0 -Exactly
         Test-Path -LiteralPath $global:deployAgentTestState.bodyFile | Should -BeFalse
+    }
+
+    It 'rejects a missing knowledge file before contacting Azure' {
+        $script:parameters.KnowledgeFilePath = Join-Path $TestDrive 'missing.pdf'
+        { & $script:deployScript @script:parameters } | Should -Throw '*Failed to read knowledge file*'
+        Should -Invoke az -Times 0 -Exactly
+    }
+
+    Context 'with a knowledge file' {
+        BeforeEach {
+            $script:parameters.KnowledgeFilePath = Join-Path $TestDrive 'benchmark.pdf'
+            Set-Content -LiteralPath $script:parameters.KnowledgeFilePath -Value 'Test knowledge file'
+            $script:knowledgeHash = (Get-FileHash -LiteralPath $script:parameters.KnowledgeFilePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+
+        It 'uploads and indexes the file before attaching file search alongside OpenAPI' {
+            $global:deployAgentTestState.pendingPolls = 1
+            & $script:deployScript @script:parameters | Out-Null
+
+            $global:deployAgentTestState.uploadForm.purpose | Should -Be 'assistants'
+            $global:deployAgentTestState.uploadForm.file.FullName | Should -Be $script:parameters.KnowledgeFilePath
+            $global:deployAgentTestState.storeBody.file_ids[0] | Should -Be 'file-knowledge'
+            $global:deployAgentTestState.storeBody.metadata.source_sha256 | Should -Be $script:knowledgeHash
+            $tools = $global:deployAgentTestState.httpBodies[0].definition.tools
+            $tools.Count | Should -Be 2
+            $tools[0].type | Should -Be 'openapi'
+            $tools[1].type | Should -Be 'file_search'
+            $tools[1].vector_store_ids[0] | Should -Be 'vs-knowledge'
+            Should -Invoke Start-Sleep -Times 1 -Exactly
+        }
+
+        It 'reuses a matching indexed store found on a later page without uploading again' {
+            $global:deployAgentTestState.firstStorePage = @{ data = @(); has_more = $true; last_id = 'vs-first-page' }
+            $global:deployAgentTestState.secondStorePage = @{
+                data = @(@{
+                    id = 'vs-existing'
+                    status = 'completed'
+                    metadata = @{
+                        managed_by = 'intune-assistant-deploy'
+                        agent_name = 'intune-assistant'
+                        source_sha256 = $script:knowledgeHash
+                        file_id = 'file-existing'
+                    }
+                })
+                has_more = $false
+            }
+            & $script:deployScript @script:parameters | Out-Null
+
+            $global:deployAgentTestState.httpBodies[0].definition.tools[1].vector_store_ids[0] | Should -Be 'vs-existing'
+            Should -Invoke Invoke-RestMethod -Times 0 -Exactly -ParameterFilter {
+                $Uri -eq 'https://test-account.services.ai.azure.com/api/projects/test-project/openai/v1/files'
+            }
+        }
+
+        It 'uploads a changed file instead of reusing a store for different contents' {
+            $global:deployAgentTestState.firstStorePage = @{
+                data = @(@{
+                    id = 'vs-old'
+                    status = 'completed'
+                    metadata = @{
+                        managed_by = 'intune-assistant-deploy'
+                        agent_name = 'intune-assistant'
+                        source_sha256 = 'different-hash'
+                        file_id = 'file-old'
+                    }
+                })
+                has_more = $false
+            }
+            & $script:deployScript @script:parameters | Out-Null
+
+            $global:deployAgentTestState.storeBody.metadata.source_sha256 | Should -Be $script:knowledgeHash
+            $global:deployAgentTestState.httpBodies[0].definition.tools[1].vector_store_ids[0] | Should -Be 'vs-knowledge'
+        }
+
+        It 'attaches file search when creating a new version of an existing agent' {
+            $global:createAgentStatusCode = 409
+            & $script:deployScript @script:parameters | Out-Null
+
+            $global:deployAgentTestState.httpBodies.Count | Should -Be 2
+            $global:deployAgentTestState.httpBodies[1].definition.tools[1].vector_store_ids[0] | Should -Be 'vs-knowledge'
+        }
+
+        It 'reports indexing failures without creating an agent version' {
+            $global:deployAgentTestState.storeStatus = @{
+                status = 'completed'
+                file_counts = @{ total = 1; completed = 0; failed = 1; cancelled = 0 }
+            }
+            $global:deployAgentTestState.fileStatus = @{
+                status = 'failed'
+                last_error = @{ message = 'Cannot parse the PDF' }
+            }
+            { & $script:deployScript @script:parameters } | Should -Throw '*Cannot parse the PDF*'
+            $global:deployAgentTestState.httpBodies.Count | Should -Be 0
+        }
     }
 }
