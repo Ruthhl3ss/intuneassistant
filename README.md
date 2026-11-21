@@ -117,6 +117,8 @@ flowchart TD
    the unchanged file. Deleting the local PDF does not delete the Foundry copy. Project
    access controls apply to the uploaded document, and file search/storage can incur
    [additional Azure charges](https://learn.microsoft.com/azure/foundry/agents/how-to/tools/file-search).
+   Retrieval and citations are not guaranteed for every answer; verify benchmark
+   comparisons against the source, particularly when a citation is missing.
 
    The script also creates or updates the `intune-assistant-api-<projectName>` OpenAPI connection
    using the **project's managed identity**. Run `az account set` for the subscription
