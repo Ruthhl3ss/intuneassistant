@@ -11,7 +11,7 @@ param costCenter = 'unassigned'
 
 // 3-6 lowercase letters/digits; appended to globally-unique resource names.
 // Changing it deploys a new set of resources instead of updating the existing ones.
-param resourceSuffix = 'nko03'
+param resourceSuffix = 'nko04'
 
 param graphApplicationPermissions = [
   'DeviceManagementManagedDevices.Read.All'
