@@ -14,7 +14,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design and decisio
 ```mermaid
 flowchart TD
     U[You — Foundry playground] -->|Entra sign-in| FP[Foundry project]
-    FP -->|OpenAPI tool call, MI auth<br/>aud=api://func-intuneassistant| FA[Function App<br/>Easy Auth + PowerShell 7.4]
+    FP -->|OpenAPI tool call, MI auth<br/>aud=Function App client ID| FA[Function App<br/>Easy Auth + PowerShell 7.6]
+    FP -->|file search| VS[Foundry vector store<br/>CIS benchmark PDF]
     FA -->|MI token via IDENTITY_ENDPOINT| MG[Microsoft Graph]
     MG -->|read-only app roles| ID[Intune / Entra data]
     FA -.->|traces/logs| AI[Application Insights]
@@ -36,6 +37,7 @@ flowchart TD
 /infra/modules/*.bicep     one resource type per module
 /openapi/intune-tools.yaml OpenAPI 3.1 tool spec consumed by the Foundry agent
 /scripts/deploy-agent.ps1  creates/updates the Foundry agent (not ARM-deployable, see docs/ARCHITECTURE.md)
+/scripts/test-agent-consistency.ps1  repeats a prompt against an agent version (optional temperature)
 /docs/
 /tests/
 ```
@@ -48,7 +50,7 @@ flowchart TD
   permissions `AppRoleAssignment.ReadWrite.All` and `Application.Read.All`, admin-consented
   (see docs/PERMISSIONS.md).
 - Azure CLI (`az`) ≥ 2.60, Bicep CLI ≥ 0.30 (`az bicep upgrade`), Azure Functions Core
-  Tools ≥ 4.x, PowerShell 7.4.
+  Tools ≥ 4.x, PowerShell 7.6.
 - `yq` — only needed to run `scripts/deploy-agent.ps1` (it converts the OpenAPI YAML spec
   to JSON for the Foundry agents API): `brew install yq` on macOS, or download the binary
   for your platform from https://github.com/mikefarah/yq/releases/latest and put it on
@@ -58,7 +60,7 @@ flowchart TD
 
 ## Deployment
 
-1. Fill in `infra/main.bicepparam`: replace `<OWNER_EMAIL>` and review `environmentName`/`location`.
+1. Fill in `infra/main.bicepparam`: replace `<OWNER_EMAIL>`, review `environmentName`/`location`, and set `resourceSuffix` (3-6 lowercase letters/digits) so resource names are unique.
 2. Select the subscription:
    ```powershell
    az account set --subscription <SUBSCRIPTION_ID>
@@ -85,31 +87,52 @@ flowchart TD
    idempotent.
 5. Deploy the function code:
    ```powershell
-   cd src
-   func azure functionapp publish <functionAppName-from-deployment-output>
+   Push-Location src
+   try { func azure functionapp publish <functionAppName-from-deployment-output> }
+   finally { Pop-Location }
    ```
 6. Create the agent (reads the Bicep deployment outputs):
    ```powershell
    az deployment sub show --name <deployment-name> --query properties.outputs --output json
    ./scripts/deploy-agent.ps1 `
-     -FunctionAppAudience "<functionAppAudience>" `
+     -FunctionAppAudience "<functionAppClientId>" `
      -FunctionAppHostName "<functionAppDefaultHostName>" `
+     -KnowledgeFilePath "./docs/CIS_Microsoft_Intune_for_Windows_11_Benchmark_v4.0.0.pdf" `
      -ModelDeploymentName "<foundryModelDeploymentName>" `
-     -ProjectEndpoint "<foundryAccountEndpoint>/api/projects/<foundryProjectName>" `
+     -ProjectEndpoint "<foundryProjectEndpoint>" `
      -Verbose
    ```
    The script writes its progress to the verbose stream (hence `-Verbose`) and outputs the
    created agent or agent version as JSON. Optional parameters are `-AgentName`
-   (default `intune-assistant`), `-ApiVersion` (default `v1`) and `-OpenApiSpecPath`
-   (default `openapi/intune-tools.yaml`). Re-running it against an existing agent creates a
-   new agent version.
+   (default `intune-assistant`), `-ApiVersion` (default `v1`), `-OpenApiSpecPath`
+   (default `openapi/intune-tools.yaml`), `-KnowledgeFilePath` and `-Temperature` (0-2;
+   omitted uses the model default). Re-running it against an
+   existing agent creates a new agent version.
 
-   The script also creates or updates the `intune-assistant-api` OpenAPI connection
+   For CIS knowledge, supply your own licensed local PDF at the path above (or change the
+   path). The script uploads it to the Foundry project, waits for indexing, and adds a
+   file-search tool. Pass `-KnowledgeFilePath` on every agent deployment that should retain
+   knowledge; omitting it creates an OpenAPI-only version. An unchanged file is reused;
+   a changed file creates a new store. Older stores and uploaded files are not automatically
+   deleted because older agent versions may reference them. Failed stores are retained for
+   troubleshooting; resolve the indexing error and delete the failed store before retrying
+   the unchanged file. Deleting the local PDF does not delete the Foundry copy. Project
+   access controls apply to the uploaded document, and file search/storage can incur
+   [additional Azure charges](https://learn.microsoft.com/azure/foundry/agents/how-to/tools/file-search).
+   Retrieval and citations are not guaranteed for every answer; verify benchmark
+   comparisons against the source, particularly when a citation is missing.
+
+   The script also creates or updates the `intune-assistant-api-<projectName>` OpenAPI connection
    using the **project's managed identity**. Run `az account set` for the subscription
    containing the Foundry account first. The deploying identity needs permission to
    write project connections (for example, Foundry Project Manager) in addition to
    creating agents. The Function App Easy Auth allow-list already includes the project
-   identity; do not grant it Microsoft Graph permissions.
+   identity; do not grant it Microsoft Graph permissions. Use the client ID GUID as the
+   connection audience, not the `functionAppAudience` Application ID URI.
+   Use `foundryProjectEndpoint` directly; `foundryAccountEndpoint` is the Cognitive
+   Services endpoint, not the Foundry project endpoint.
+   Connection names include the project name because Azure enforces account-wide
+   uniqueness and an existing connection can only be updated by its owning project.
 
 ## Post-deployment validation
 
@@ -120,8 +143,24 @@ flowchart TD
    endpoint reachable?"* — expect a `getHealth` tool call and a healthy response.
 3. Ask: *"What does our Intune environment look like?"* — expect a `getTenantOverview`
    call with real counts.
-4. Check Application Insights (`appi-intuneassistant-<env>-<token>`) for the resulting
+4. Ask a specific question about the CIS benchmark — expect a file-search call and a
+   citation identifying the uploaded benchmark.
+5. Check Application Insights (`appi-intuneassistant-<env>-<token>`) for the resulting
    traces and confirm `client-request-id` correlation IDs appear in the logs.
+6. Optionally compare response consistency by sending the same prompt repeatedly:
+   ```powershell
+   ./scripts/test-agent-consistency.ps1 `
+     -ProjectEndpoint "<foundryProjectEndpoint>" `
+     -Prompt "Describe Microsoft Intune in 5 words" `
+     -Iterations 20 `
+     -Temperature 0
+   ```
+   Foundry does not accept `temperature` on Responses requests for agents, so `-Temperature`
+   copies the source version (`-AgentVersion`, default latest) into a version of the
+   separate `<AgentName>-temperature-test` agent (`-TestAgentName`) with that temperature.
+   The production agent is not changed. Omit `-Temperature` to test the source version as-is.
+   Each response prints as it arrives, followed by a count of distinct responses. Test
+   agent versions are retained; delete the test agent when no longer needed.
 
 ## Troubleshooting
 
@@ -149,7 +188,8 @@ deployment. The script does not delete active accounts or the resource group.
 | Tool returns `count: 0` with `items: [null]`, and Application Insights logs `CuratedPropertySets.ContainsKey` on a null value | Older response formatter depends on profile script-scoped state that is unavailable during function invocation | Publish the updated Function App code; the formatter now initializes its property sets within each call. No agent or Bicep redeployment is needed |
 | 401 from Graph inside a function | Managed identity not yet granted app roles, or Entra propagation delay | Re-check `graphAppRoleAssignments` module deployed; wait a few minutes and retry |
 | 403 from Graph inside a function | Missing/incorrect Graph application permission for that endpoint | Check docs/PERMISSIONS.md mapping, confirm admin consent was granted (app-only permissions are auto-consented by the Graph Bicep extension's role assignment, but verify in the Entra portal under the Function App's service principal → API permissions) |
-| 401 from Foundry calling the Function App | Easy Auth audience/allow-list mismatch | Confirm `allowedAudience` in `easy-auth.bicep` matches the OpenAPI tool's configured audience exactly (including the `api://` prefix), and that the Foundry account/project object ID is in `allowedPrincipalIds` |
+| Foundry reports `tool_user_error` or a 401 calling the Function App | Incorrect connection audience or Easy Auth allow-list | Set the OpenAPI project connection audience to `functionAppClientId` (the app registration client ID GUID), and confirm the project identity object ID is in `allowedPrincipalIds`. Redeploy the agent to update its connection |
+| Agent API returns `404 Project not found` after deleting/purging and recreating the account/project, although ARM reports `Succeeded` | The recreated project may not be registered correctly in the agent data plane | Verify `foundryProjectEndpoint` and access permissions first. If a fresh-name project works but the reused name does not, set `foundryProjectName` to a new name, redeploy the infrastructure, and use the new `foundryProjectEndpoint`. An incremental deployment leaves the old project untouched |
 | Deployment fails on Graph modules with a permissions error | Deploying principal lacks `AppRoleAssignment.ReadWrite.All`/`Application.Read.All` | Grant and admin-consent those Graph application permissions to the deploying service principal |
 | Deployment fails with "service principal not found" on the app-role-assignment module | Entra propagation delay after Function App identity creation | Re-run the same `az deployment sub create` command — idempotent |
 | Graph calls intermittently fail/slow down | Throttling (429) | `Invoke-GraphRequest` already retries with backoff honouring `Retry-After`; check Application Insights for repeated 429s and consider narrowing `top`/`maxPoliciesScanned` on the calling function |

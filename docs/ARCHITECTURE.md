@@ -13,14 +13,14 @@ You (Foundry playground user)
         ▼
 Foundry agent (Microsoft Foundry Agent Service)
   └── OpenAPI tool, auth type = managed identity
-      System-assigned identity on the Foundry project, audience = Application ID URI
+      System-assigned identity on the Foundry project, audience = client ID
       of the Function App's Entra application (Easy Auth registration)
-        │  Bearer token, aud = api://func-intuneassistant-<env>-<token>
+        │  Bearer token, aud = Function App application client ID
         ▼
 Function App (system-assigned managed identity, Easy Auth / App Service auth enabled)
   └── Easy Auth validates the incoming token: issuer = tenant, audience = Function App's
-      app registration, and restricts to the Foundry identity's Application ID (client)
-      and Object ID (specific identities allow-list)
+      app registration client ID, and restricts to the Foundry identity's Object ID
+      (specific identities allow-list)
         │
         ▼
 PowerShell function code
@@ -47,7 +47,7 @@ separately via Easy Auth's allow-list, not via Graph permissions.
 | Tenancy | Single tenant | No MSP/cross-tenant requirement in scope |
 | Graph API version | v1.0 where sufficient, beta where required (Settings Catalog, several reports) — labelled per function | Some Intune surfaces are beta-only |
 | Subscription/region | Placeholder in `main.bicepparam`, filled in before deploy | User will supply real subscription ID |
-| Naming | `<abbrev>-intuneassistant-<env>-<token>` (Microsoft CAF abbreviations), `token = take(uniqueString(subscription().id, environmentName, location), 6)` for globally-unique resources | Deterministic, idempotent, avoids manual uniqueness bookkeeping |
+| Naming | `<abbrev>-intuneassistant-<env>-<token>` (Microsoft CAF abbreviations), `token` = `resourceSuffix` from `main.bicepparam` (3-6 lowercase letters/digits) for globally-unique resources | Explicit, stable names you control; idempotent across redeployments |
 | Existing resources | None — everything created fresh | Greenfield build |
 | Networking | Public endpoint + Easy Auth | Matches documented Foundry OpenAPI managed-identity pattern; VNet adds complexity not justified at this scale |
 | Hosting plan | Flex Consumption | Modern serverless PowerShell plan, fast cold start, no idle cost |
@@ -120,11 +120,22 @@ path CI-driven even though it isn't literally one `az deployment` call.
 
 The script first creates or updates an OpenAPI project connection using ARM API
 `2025-06-01`, with `authType: ProjectManagedIdentity`, the Function App target URL,
-and its Entra audience. The agent tool references that connection's full resource ID
+and its app registration client ID as the audience. The `functionAppAudience` output
+remains the registered Application ID URI, but the Foundry connection must use
+`functionAppClientId`: the URI caused tool calls to fail in the tested deployment.
+The agent tool references that connection's full resource ID
 with `auth.type: project_connection`. Direct account-managed-identity tool auth is
 not supported for new subscriptions. The deploying identity must be allowed to write
 project connections; the project identity itself is already allowed by Easy Auth and
 does not receive Graph permissions.
+
+`foundryProjectEndpoint` exposes the project's reported AI Foundry API endpoint; do
+not construct it from the Cognitive Services `foundryAccountEndpoint`. The project
+resource name is configurable with `foundryProjectName`. After deletion/purge and
+recreation, a reused project name was visible in ARM but returned `Project not found`
+from the agent API, while a fresh-name project worked. Changing this parameter is a
+non-destructive recovery option: incremental deployment preserves the old project
+and updates Easy Auth to allow the replacement project's managed identity.
 
 ## Threat model summary
 

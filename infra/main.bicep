@@ -31,10 +31,26 @@ param foundryModelName string = 'gpt-4.1-mini'
 param foundryModelVersion string = '2025-04-14'
 param foundryModelCapacity int = 20
 
+@description('Foundry project resource name. Use a fresh name if a purged/recreated project remains unavailable through the agent API.')
+@minLength(1)
+param foundryProjectName string = 'intuneassistant-agent'
+
 @description('Log Analytics retention in days.')
 param logRetentionInDays int = 30
 
-var resourceToken = take(uniqueString(subscription().id, environmentName, location), 6)
+@description('Suffix appended to globally-unique resource names (lowercase letters and digits only). Changing it creates a new set of resources.')
+@minLength(3)
+@maxLength(6)
+param resourceSuffix string
+
+var allowedSuffixCharacters = 'abcdefghijklmnopqrstuvwxyz0123456789'
+var invalidSuffixCharacters = filter(
+  range(0, length(resourceSuffix)),
+  i => !contains(allowedSuffixCharacters, substring(resourceSuffix, i, 1))
+)
+var resourceToken = empty(invalidSuffixCharacters)
+  ? resourceSuffix
+  : fail('resourceSuffix must contain only lowercase letters and digits')
 var namePrefix = 'intuneassistant'
 
 var tags = {
@@ -55,7 +71,7 @@ var names = {
   appRegistration: 'IntuneAssistant Function App (${environmentName})'
   appRegistrationUri: '${namePrefix}-${environmentName}-${resourceToken}'
   foundryAccount: 'aif-${namePrefix}-${environmentName}-${resourceToken}'
-  foundryProject: '${namePrefix}-agent'
+  foundryProject: foundryProjectName
 }
 
 module rg 'modules/resource-group.bicep' = {
@@ -220,7 +236,9 @@ output resourceGroupName string = names.resourceGroup
 output functionAppName string = functionApp.outputs.name
 output functionAppDefaultHostName string = functionApp.outputs.defaultHostName
 output functionAppAudience string = appRegistration.outputs.identifierUri
+output functionAppClientId string = appRegistration.outputs.appId
 output foundryAccountName string = foundryAccount.outputs.name
 output foundryAccountEndpoint string = foundryAccount.outputs.endpoint
 output foundryProjectName string = foundryProject.outputs.name
+output foundryProjectEndpoint string = foundryProject.outputs.endpoint
 output foundryModelDeploymentName string = foundryModelDeployment.outputs.name
