@@ -23,7 +23,7 @@
       https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/aiproject
       https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/openapi
     OpenAPI authentication uses a project connection with authType ProjectManagedIdentity.
-    The script creates or updates the intune-assistant-api connection using ARM API
+    The script creates or updates the intune-assistant-api-<projectName> connection using ARM API
     2025-06-01, then references its full resource ID in the tool's project_connection auth.
     The deploying identity needs permission to write project connections in addition to
     creating agents. The project's managed identity must be allowed through Function App
@@ -186,7 +186,8 @@ try {
     if ($accountIds.Count -ne 1) {
         throw "Expected one Foundry account named '$accountName' in the selected subscription; found $($accountIds.Count). Select the correct subscription with az account set."
     }
-    $connectionId = "$($accountIds[0])/projects/$projectName/connections/intune-assistant-api"
+    # Connection names must be unique across projects in the same Foundry account.
+    $connectionId = "$($accountIds[0])/projects/$projectName/connections/intune-assistant-api-$projectName"
     $connectionBody = @{
         properties = @{
             category = "OpenAPI"

@@ -15,7 +15,7 @@ Describe 'Deploying an agent with project managed identity' {
             ProjectEndpoint = 'https://test-account.services.ai.azure.com/api/projects/test-project/'
         }
         $script:accountId = '/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.CognitiveServices/accounts/test-account'
-        $script:connectionId = "$script:accountId/projects/test-project/connections/intune-assistant-api"
+        $script:connectionId = "$script:accountId/projects/test-project/connections/intune-assistant-api-test-project"
         $global:deployAgentTestState = @{
             connectionExitCode = 0
             accounts = @($script:accountId)
@@ -65,6 +65,17 @@ Describe 'Deploying an agent with project managed identity' {
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
             $Uri -eq 'https://test-account.services.ai.azure.com/api/projects/test-project/agents?api-version=v1'
         }
+    }
+
+    It 'uses distinct connection names for projects in the same account' {
+        & $script:deployScript @script:parameters | Out-Null
+        $firstConnectionId = $global:deployAgentTestState.httpBodies[0].definition.tools[0].openapi.auth.security_scheme.project_connection_id
+        $script:parameters.ProjectEndpoint = 'https://test-account.services.ai.azure.com/api/projects/replacement-project'
+        & $script:deployScript @script:parameters | Out-Null
+        $secondConnectionId = $global:deployAgentTestState.httpBodies[1].definition.tools[0].openapi.auth.security_scheme.project_connection_id
+        $secondConnectionId.Split('/')[-1] | Should -Not -Be $firstConnectionId.Split('/')[-1]
+        $secondConnectionId | Should -Be "$script:accountId/projects/replacement-project/connections/intune-assistant-api-replacement-project"
+        $global:deployAgentTestState.connectionUrl | Should -Be "https://management.azure.com${secondConnectionId}?api-version=2025-06-01"
     }
 
     It 'uses the connection when adding a version to an existing agent' {

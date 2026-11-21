@@ -47,7 +47,7 @@ separately via Easy Auth's allow-list, not via Graph permissions.
 | Tenancy | Single tenant | No MSP/cross-tenant requirement in scope |
 | Graph API version | v1.0 where sufficient, beta where required (Settings Catalog, several reports) — labelled per function | Some Intune surfaces are beta-only |
 | Subscription/region | Placeholder in `main.bicepparam`, filled in before deploy | User will supply real subscription ID |
-| Naming | `<abbrev>-intuneassistant-<env>-<token>` (Microsoft CAF abbreviations), `token = take(uniqueString(subscription().id, environmentName, location), 6)` for globally-unique resources | Deterministic, idempotent, avoids manual uniqueness bookkeeping |
+| Naming | `<abbrev>-intuneassistant-<env>-<token>` (Microsoft CAF abbreviations), `token` = `resourceSuffix` from `main.bicepparam` (3-6 lowercase letters/digits) for globally-unique resources | Explicit, stable names you control; idempotent across redeployments |
 | Existing resources | None — everything created fresh | Greenfield build |
 | Networking | Public endpoint + Easy Auth | Matches documented Foundry OpenAPI managed-identity pattern; VNet adds complexity not justified at this scale |
 | Hosting plan | Flex Consumption | Modern serverless PowerShell plan, fast cold start, no idle cost |
@@ -128,6 +128,14 @@ with `auth.type: project_connection`. Direct account-managed-identity tool auth 
 not supported for new subscriptions. The deploying identity must be allowed to write
 project connections; the project identity itself is already allowed by Easy Auth and
 does not receive Graph permissions.
+
+`foundryProjectEndpoint` exposes the project's reported AI Foundry API endpoint; do
+not construct it from the Cognitive Services `foundryAccountEndpoint`. The project
+resource name is configurable with `foundryProjectName`. After deletion/purge and
+recreation, a reused project name was visible in ARM but returned `Project not found`
+from the agent API, while a fresh-name project worked. Changing this parameter is a
+non-destructive recovery option: incremental deployment preserves the old project
+and updates Easy Auth to allow the replacement project's managed identity.
 
 ## Threat model summary
 

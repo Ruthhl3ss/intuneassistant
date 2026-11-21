@@ -58,7 +58,7 @@ flowchart TD
 
 ## Deployment
 
-1. Fill in `infra/main.bicepparam`: replace `<OWNER_EMAIL>` and review `environmentName`/`location`.
+1. Fill in `infra/main.bicepparam`: replace `<OWNER_EMAIL>`, review `environmentName`/`location`, and set `resourceSuffix` (3-6 lowercase letters/digits) so resource names are unique.
 2. Select the subscription:
    ```powershell
    az account set --subscription <SUBSCRIPTION_ID>
@@ -96,7 +96,7 @@ flowchart TD
      -FunctionAppAudience "<functionAppClientId>" `
      -FunctionAppHostName "<functionAppDefaultHostName>" `
      -ModelDeploymentName "<foundryModelDeploymentName>" `
-     -ProjectEndpoint "<foundryAccountEndpoint>/api/projects/<foundryProjectName>" `
+     -ProjectEndpoint "<foundryProjectEndpoint>" `
      -Verbose
    ```
    The script writes its progress to the verbose stream (hence `-Verbose`) and outputs the
@@ -105,13 +105,17 @@ flowchart TD
    (default `openapi/intune-tools.yaml`). Re-running it against an existing agent creates a
    new agent version.
 
-   The script also creates or updates the `intune-assistant-api` OpenAPI connection
+   The script also creates or updates the `intune-assistant-api-<projectName>` OpenAPI connection
    using the **project's managed identity**. Run `az account set` for the subscription
    containing the Foundry account first. The deploying identity needs permission to
    write project connections (for example, Foundry Project Manager) in addition to
    creating agents. The Function App Easy Auth allow-list already includes the project
    identity; do not grant it Microsoft Graph permissions. Use the client ID GUID as the
    connection audience, not the `functionAppAudience` Application ID URI.
+   Use `foundryProjectEndpoint` directly; `foundryAccountEndpoint` is the Cognitive
+   Services endpoint, not the Foundry project endpoint.
+   Connection names include the project name because Azure enforces account-wide
+   uniqueness and an existing connection can only be updated by its owning project.
 
 ## Post-deployment validation
 
@@ -152,6 +156,7 @@ deployment. The script does not delete active accounts or the resource group.
 | 401 from Graph inside a function | Managed identity not yet granted app roles, or Entra propagation delay | Re-check `graphAppRoleAssignments` module deployed; wait a few minutes and retry |
 | 403 from Graph inside a function | Missing/incorrect Graph application permission for that endpoint | Check docs/PERMISSIONS.md mapping, confirm admin consent was granted (app-only permissions are auto-consented by the Graph Bicep extension's role assignment, but verify in the Entra portal under the Function App's service principal → API permissions) |
 | Foundry reports `tool_user_error` or a 401 calling the Function App | Incorrect connection audience or Easy Auth allow-list | Set the OpenAPI project connection audience to `functionAppClientId` (the app registration client ID GUID), and confirm the project identity object ID is in `allowedPrincipalIds`. Redeploy the agent to update its connection |
+| Agent API returns `404 Project not found` after deleting/purging and recreating the account/project, although ARM reports `Succeeded` | The recreated project may not be registered correctly in the agent data plane | Verify `foundryProjectEndpoint` and access permissions first. If a fresh-name project works but the reused name does not, set `foundryProjectName` to a new name, redeploy the infrastructure, and use the new `foundryProjectEndpoint`. An incremental deployment leaves the old project untouched |
 | Deployment fails on Graph modules with a permissions error | Deploying principal lacks `AppRoleAssignment.ReadWrite.All`/`Application.Read.All` | Grant and admin-consent those Graph application permissions to the deploying service principal |
 | Deployment fails with "service principal not found" on the app-role-assignment module | Entra propagation delay after Function App identity creation | Re-run the same `az deployment sub create` command — idempotent |
 | Graph calls intermittently fail/slow down | Throttling (429) | `Invoke-GraphRequest` already retries with backoff honouring `Retry-After`; check Application Insights for repeated 429s and consider narrowing `top`/`maxPoliciesScanned` on the calling function |

@@ -134,6 +134,10 @@ The agent (system instructions + OpenAPI tool + managed-identity auth binding) i
 by `scripts/deploy-agent.ps1` against the project's AI Foundry API endpoint:
 `https://<account>.services.ai.azure.com/api/projects/<project>`. Do not use the
 Cognitive Services account endpoint. The script creates or updates the
-`intune-assistant-api` OpenAPI connection with `authType: ProjectManagedIdentity`
+`intune-assistant-api-<projectName>` OpenAPI connection with `authType: ProjectManagedIdentity`
 and references it in the agent tool. See [Deployment](../README.md#deployment)
 for the full sequence: Bicep first, then this script.
+
+To invoke the deployed agent, use `POST <foundryProjectEndpoint>/openai/v1/responses`
+with `input` and `agent_reference: {"type":"agent_reference","name":"intune-assistant"}`
+in the JSON body, authenticated with a token for `https://ai.azure.com`.

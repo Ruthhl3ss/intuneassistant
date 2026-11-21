@@ -9,6 +9,10 @@ param location = 'swedencentral'
 param owner = 'nt@lab.nko-it.nl' //
 param costCenter = 'unassigned'
 
+// 3-6 lowercase letters/digits; appended to globally-unique resource names.
+// Changing it deploys a new set of resources instead of updating the existing ones.
+param resourceSuffix = 'nko01'
+
 param graphApplicationPermissions = [
   'DeviceManagementManagedDevices.Read.All'
   'DeviceManagementConfiguration.Read.All'
@@ -24,5 +28,6 @@ param foundryModelDeploymentName = 'gpt-4.1-mini'
 param foundryModelName = 'gpt-4.1-mini'
 param foundryModelVersion = '2025-04-14'
 param foundryModelCapacity = 20
+param foundryProjectName = 'intuneassistant-agent-v2'
 
 param logRetentionInDays = 30
