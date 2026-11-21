@@ -122,6 +122,13 @@ Describe 'Deploying an agent with project managed identity' {
         }
     }
 
+    It 'stores temperature only when supplied, including zero' {
+        & $script:deployScript @script:parameters | Out-Null
+        $global:deployAgentTestState.httpBodies[0].definition.PSObject.Properties.Name | Should -Not -Contain 'temperature'
+        & $script:deployScript @script:parameters -Temperature 0 | Out-Null
+        $global:deployAgentTestState.httpBodies[1].definition.temperature | Should -Be 0
+    }
+
     It 'rejects an account endpoint before calling Azure' {
         $script:parameters.ProjectEndpoint = 'https://test-account.cognitiveservices.azure.com/'
         { & $script:deployScript @script:parameters } | Should -Throw '*ProjectEndpoint must be*'

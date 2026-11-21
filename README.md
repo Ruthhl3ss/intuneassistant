@@ -37,6 +37,7 @@ flowchart TD
 /infra/modules/*.bicep     one resource type per module
 /openapi/intune-tools.yaml OpenAPI 3.1 tool spec consumed by the Foundry agent
 /scripts/deploy-agent.ps1  creates/updates the Foundry agent (not ARM-deployable, see docs/ARCHITECTURE.md)
+/scripts/test-agent-consistency.ps1  repeats a prompt against an agent version (optional temperature)
 /docs/
 /tests/
 ```
@@ -104,7 +105,8 @@ flowchart TD
    The script writes its progress to the verbose stream (hence `-Verbose`) and outputs the
    created agent or agent version as JSON. Optional parameters are `-AgentName`
    (default `intune-assistant`), `-ApiVersion` (default `v1`), `-OpenApiSpecPath`
-   (default `openapi/intune-tools.yaml`) and `-KnowledgeFilePath`. Re-running it against an
+   (default `openapi/intune-tools.yaml`), `-KnowledgeFilePath` and `-Temperature` (0-2;
+   omitted uses the model default). Re-running it against an
    existing agent creates a new agent version.
 
    For CIS knowledge, supply your own licensed local PDF at the path above (or change the
@@ -145,6 +147,20 @@ flowchart TD
    citation identifying the uploaded benchmark.
 5. Check Application Insights (`appi-intuneassistant-<env>-<token>`) for the resulting
    traces and confirm `client-request-id` correlation IDs appear in the logs.
+6. Optionally compare response consistency by sending the same prompt repeatedly:
+   ```powershell
+   ./scripts/test-agent-consistency.ps1 `
+     -ProjectEndpoint "<foundryProjectEndpoint>" `
+     -Prompt "Describe Microsoft Intune in 5 words" `
+     -Iterations 20 `
+     -Temperature 0
+   ```
+   Foundry does not accept `temperature` on Responses requests for agents, so `-Temperature`
+   copies the source version (`-AgentVersion`, default latest) into a version of the
+   separate `<AgentName>-temperature-test` agent (`-TestAgentName`) with that temperature.
+   The production agent is not changed. Omit `-Temperature` to test the source version as-is.
+   Each response prints as it arrives, followed by a count of distinct responses. Test
+   agent versions are retained; delete the test agent when no longer needed.
 
 ## Troubleshooting
 

@@ -73,6 +73,10 @@
     Foundry project endpoint, e.g. https://<foundryAccountName>.services.ai.azure.com/api/projects/<projectName>
     Use the project's AI Foundry API endpoint, not the Cognitive Services account endpoint.
 
+.PARAMETER Temperature
+    Optional. Sampling temperature (0-2) stored in the agent version. When omitted, the model
+    default is used. Foundry does not accept temperature on Responses requests for agents.
+
 .EXAMPLE
     ./deploy-agent.ps1 -FunctionAppAudience "<functionAppClientId>" -FunctionAppHostName "func-intuneassistant-prd-abc123.azurewebsites.net" -ModelDeploymentName "gpt-4o" -ProjectEndpoint "https://aif-intuneassistant.services.ai.azure.com/api/projects/intuneassistant"
 
@@ -118,7 +122,11 @@ param (
 
     [Parameter(Mandatory = $true, HelpMessage = "Foundry project endpoint, e.g. https://<account>.services.ai.azure.com/api/projects/<project>.")]
     [ValidateNotNullOrEmpty()]
-    [string]$ProjectEndpoint
+    [string]$ProjectEndpoint,
+
+    [Parameter(Mandatory = $false, HelpMessage = "Sampling temperature stored in the agent version.")]
+    [ValidateRange(0.0, 2.0)]
+    [double]$Temperature
 )
 #endregion Parameters
 
@@ -357,6 +365,9 @@ try {
         model        = $ModelDeploymentName
         instructions = $instructions
         tools        = @($openApiTool)
+    }
+    if ($PSBoundParameters.ContainsKey("Temperature")) {
+        $definition.temperature = $Temperature
     }
     if ($knowledgeVectorStoreId) {
         $definition.tools += @{
